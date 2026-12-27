@@ -1,4 +1,22 @@
 {
   "version": 1,
-  "reels": []
+  "reels": [
+    {
+      "timestamp": "2026-12-27T11:13:45.423436+00:00",
+      "song_title": "Chosen",
+      "artist": "Darshan Raval",
+      "song_key": "chosen::darshan raval",
+      "language": "Hindi",
+      "archetype_id": "painterly_romance_contrast",
+      "original_concept": "An intimate exploration of distance using tactile, fading polaroids and warm amber sunlight cutting through a quiet room, capturing the quiet persistency of memory as daylight shifts.",
+      "palette_primary": "#E8D5C4",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.7,
+      "approved": true,
+      "dry_run": true,
+      "instagram_uploaded": false
+    }
+  ]
 }

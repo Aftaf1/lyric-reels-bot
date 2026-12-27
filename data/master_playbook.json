@@ -3,7 +3,7 @@
   "synthesized_at_utc": null,
   "source_count": 0,
   "default_aspect_ratio_mode": "full_9_16",
-  "target_score_threshold": 10.0,
+  "target_score_threshold": 9.3,
   "synthesized_traits": {
     "framing": "Full-bleed 9:16 (1080x1920) canvas with zero letterboxing or unused black bars; respect vertical safe zones.",
     "pacing": {

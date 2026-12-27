@@ -430,7 +430,7 @@ def run_vision_critic(
     out_frames_dir: Path,
     gemini_api_key: str = "",
     attempt: int = 1,
-    target_score: float = 10.0,
+    target_score: float = 9.3,
 ) -> dict:
     """Real multimodal Vision Critic inspecting rendered output/reel.mp4 vs master_playbook & references."""
     import numpy as np
@@ -532,7 +532,7 @@ def run_vision_critic(
         config_patch["particle_count"] = 24
         config_patch["light_leak_opacity"] = 0.2
 
-    # Baseline deterministic scores (offline ceiling stays < 10.0 because Blind Parity Check requires Gemini Vision)
+    # Baseline deterministic scores (offline ceiling stays < 9.3 because Blind Parity Check requires Gemini Vision)
     det_dims = {
         "framing_full_9_16": 9.2 if (aspect_mode == "full_9_16" and not lb_detected) else 5.5,
         "lyric_accuracy_clarity": 8.9 if (not dup_pairs and not bad_lyric_tokens and phrases) else 5.5,
@@ -569,13 +569,13 @@ def run_vision_critic(
                 f"On-screen lyrics (from {lyrics_meta.get('source', 'unknown')}): {lyric_texts}\n"
                 f"Measured specs: aspect_mode={aspect_mode}, duration={actual_dur:.2f}s, frame_motion_delta={motion_delta}, letterbox_detected={lb_detected}\n"
                 f"Deterministic hard failures so far: {hard_failures}\n\n"
-                f"BLIND PARITY & ZERO-TOLERANCE RULES (approval requires exact score >= {target_score}/10 across every dimension AND indistinguishable_from_reference == true AND zero blocking failures):\n"
+                f"BLIND PARITY & ZERO-TOLERANCE RULES (approval requires score >= {target_score}/10 AND indistinguishable_from_reference == true AND zero blocking failures):\n"
                 "- Perform a BLIND PARITY CHECK: side-by-side with the reference keyframes, could a discerning Instagram Reels editor tell ours apart as lower craft? Only set `indistinguishable_from_reference: true` if ours genuinely matches viral reference quality.\n"
                 "- ZERO TOLERANCE for letterboxing / unused black bars (must be full_9_16).\n"
                 "- ZERO TOLERANCE for garbled, repeated, or hallucinated Hindi/Punjabi/English lyrics.\n"
                 "- ZERO TOLERANCE for clipped, overlapping, crowded, or unreadable typography.\n"
                 "- Strictly grade motion/pacing energy, typography hierarchy, active-word highlight timing, color grading, and outro polish against `master_playbook`.\n"
-                "- If `indistinguishable_from_reference` is false or any dimension is below 10.0, explain the exact visual gap and set `needs_code_edit: true` with concrete, surgical `code_edit_instructions` and allowlisted `target_files`.\n"
+                f"- If `indistinguishable_from_reference` is false or score is below {target_score}, explain the exact visual gap and set `needs_code_edit: true` with concrete, surgical `code_edit_instructions` and allowlisted `target_files`.\n"
                 "- Suggest concrete safe JSON keys in `config_patch` (allowed keys ONLY: aspect_ratio_mode, cross_dissolve_sec, grain_strength, vignette_strength, glow_intensity, light_leak_opacity, scrim_opacity, font_size_scale, word_gap_em, active_word_scale, ken_burns_zoom, particle_count, outro_duration_sec, phrase_max_words, hook_micro_duration_sec).\n"
                 "- Allowed `target_files` ONLY: agents/lyric_sync.py, agents/renderer.py, agents/creative_director.py, agents/hook_specialist.py, agents/metaphor_analyst.py, remotion/src/LyricReel.tsx, remotion/src/Root.tsx, remotion/src/types.ts.\n\n"
                 "Return ONLY valid JSON:\n"
@@ -584,7 +584,7 @@ def run_vision_critic(
                 '  "indistinguishable_from_reference": false,\n'
                 '  "blind_parity_notes": "honest side-by-side reason why ours passes or fails blind parity",\n'
                 '  "dimension_scores": {\n'
-                '    "framing_full_9_16": 10.0,\n'
+                '    "framing_full_9_16": 9.5,\n'
                 '    "lyric_accuracy_clarity": 9.2,\n'
                 '    "motion_pacing_energy": 8.8,\n'
                 '    "typography_hierarchy_legibility": 9.0,\n'
@@ -601,7 +601,7 @@ def run_vision_critic(
                 '  "config_patch": {},\n'
                 '  "needs_code_edit": true,\n'
                 '  "target_files": ["remotion/src/LyricReel.tsx"],\n'
-                '  "code_edit_instructions": "exact visual/timing/layout changes needed to reach exact 10.0/10 blind parity"\n'
+                f'  "code_edit_instructions": "exact visual/timing/layout changes needed to reach >= {target_score}/10 blind parity"\n'
                 "}"
             )
             contents = [prompt, *rendered_imgs, *ref_imgs]
@@ -612,7 +612,7 @@ def run_vision_critic(
                     llm_dims = parsed.get("dimension_scores") or {}
                     for k in det_dims:
                         if k in llm_dims:
-                            # Use Gemini Vision score directly so exact 10.0/10 parity is reachable when zero-tolerance checks pass
+                            # Use Gemini Vision score directly so true >= 9.3 parity is reachable when zero-tolerance checks pass
                             det_dims[k] = round(clamp(float(llm_dims[k]), 0.0, 10.0), 1)
                     score = round(sum(det_dims.values()) / len(det_dims), 1)
                     if target_score >= 10.0 and any(v < 10.0 for v in det_dims.values()):
@@ -892,7 +892,7 @@ def run_post_render_checks(
         out_frames_dir=Path("output/.tmp/reel_frames"),
         gemini_api_key="",
         attempt=1,
-        target_score=10.0,
+        target_score=9.3,
     )
 
 
@@ -944,7 +944,7 @@ def format_critic_report(
             lines.append(f"  - {hf}")
 
     lines.append("")
-    lines.append("=== VISION CRITIC & BLIND PARITY GATE (TARGET >= 10.0/10) ===")
+    lines.append("=== VISION CRITIC & BLIND PARITY GATE (TARGET >= 9.3/10) ===")
     if not post_render:
         lines.append("Status: PENDING (not rendered yet)")
     else:

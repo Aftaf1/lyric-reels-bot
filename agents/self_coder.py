@@ -1,6 +1,6 @@
 """Self-Coding Agent with strict allowlist, compile/TypeScript validation, and rollback.
 
-When the Vision Critic scores a render < 10.0 (or fails Blind Parity) and sets `needs_code_edit=True`,
+When the Vision Critic scores a render < 9.3 (or fails Blind Parity) and sets `needs_code_edit=True`,
 this agent reads the targeted source files, asks Gemini for safe minimal
 search/replace patches, writes them to disk, validates with `python -m py_compile`
 and `tsc --noEmit`, and rolls back automatically on any error or score regression.

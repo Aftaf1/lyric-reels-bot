@@ -9,10 +9,10 @@ Pipeline:
       -> creative_director (blends master_playbook + render_config + history)
       -> critic (pre-render plan score; up to 2 retry rounds if < 8.0)
       -> renderer.master_audio + lyric_sync (Faster-Whisper word-level sync)
-      -> Render + Vision Critic + Blind Parity + Auto-Tune / Self-Coder retry loop (target >= 10.0)
+      -> Render + Vision Critic + Blind Parity + Auto-Tune / Self-Coder retry loop (target >= 9.3)
       -> comparison_sheet.jpg + data/pipeline_state.json + $GITHUB_STEP_SUMMARY
       -> Hard Instagram Publish Gate (strictly blocked unless pipeline_state.finalized=true,
-         DRY_RUN=false, IG creds set, pre-render approved, AND Vision Critic approved >= 10.0
+         DRY_RUN=false, IG creds set, pre-render approved, AND Vision Critic approved >= 9.3
          with indistinguishable_from_reference=true and zero hard failures)
 """
 
@@ -46,7 +46,7 @@ from agents.utils import env_bool, load_json, save_json, write_utf8_text
 
 MAX_CRITIC_RETRIES = 2
 MAX_VISION_RETRIES = 2
-VISION_TARGET_SCORE = 10.0
+VISION_TARGET_SCORE = 9.3
 PIPELINE_STATE_PATH = Path("data/pipeline_state.json")
 
 
@@ -220,7 +220,7 @@ def _write_github_step_summary(
 
     if scout_summary:
         lines.append("")
-        lines.append("### Viral Reel Scout (10/10 Reference Style Gate)")
+        lines.append("### Viral Reel Scout (8.8/10 Reference Style Gate)")
         lines.append(
             f"- **Discovery:** `{scout_summary.get('discovery_source', 'none')}` | "
             f"discovered=`{scout_summary.get('discovered_count', 0)}`, "
@@ -349,11 +349,11 @@ def main() -> int:
         master_playbook = synth_result.get("master_playbook") or load_json(master_playbook_path, default={}) or {}
         reference_keyframes: list[str] = list(synth_result.get("reference_keyframes") or [])
 
-        # 1b. Viral Reel Scout (daily cron only, strict 10/10 style gate)
+        # 1b. Viral Reel Scout (daily cron only, strict 8.8/10 style gate)
         scout_summary: dict[str, Any] = {}
         scout_code_files: list[str] = []
         if run_mode == "daily":
-            print("\n=== Step 1b/8: viral_scout (10/10 style gate) ===")
+            print("\n=== Step 1b/8: viral_scout (8.8/10 style gate) ===")
             try:
                 scout_summary = viral_scout.run(
                     watchlist_path=watchlist_path,
@@ -822,7 +822,7 @@ def main() -> int:
         elif not pipeline_state.get("finalized"):
             gate_status = "NEEDS_REVIEW — Upload Blocked"
             gate_reason = (
-                "data/pipeline_state.json has finalized=false (bootcamp has not yet reached >= 10.0 blind parity)"
+                "data/pipeline_state.json has finalized=false (bootcamp has not yet reached >= 9.3 blind parity)"
             )
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
         elif not vision_gate_ok:

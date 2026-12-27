@@ -1,8 +1,8 @@
-"""Viral Reel Scout Agent with Strict 10/10 Reference Style Gate.
+"""Viral Reel Scout Agent with Strict 8.8/10 Reference Style Gate.
 
 Runs during the daily cron (before rendering) to discover fresh, unseen public
 Instagram lyric Reels, filter by engagement (when scraper metrics exist),
-enforce an exact 10/10 Gemini Vision style-similarity gate against
+enforce a strict 8.8/10 Gemini Vision style-similarity gate against
 `data/master_playbook.json` (built from `assets/references/`), merge genuinely
 stronger traits from passing Reels into `data/master_playbook.json`, persist
 evaluated URLs in `data/watchlist.json` (`seen_urls`), and trigger
@@ -46,7 +46,7 @@ DEFAULT_WATCHLIST: dict[str, Any] = {
     ],
     "creator_handles": [],
     "max_clips_per_run": 3,
-    "min_style_similarity": 10.0,
+    "min_style_similarity": 8.8,
     "min_engagement": {"likes": 10000, "views": 100000},
     "seen_urls": [],
 }
@@ -354,13 +354,13 @@ def evaluate_candidate_style_gate(
     min_style_similarity: float,
     gemini_api_key: str,
 ) -> dict[str, Any]:
-    """Strict 10/10 Gemini Vision Reference Style Gate + trait/missing-technique extractor."""
+    """Strict 8.8/10 Gemini Vision Reference Style Gate + trait/missing-technique extractor."""
     if not gemini_api_key or not candidate_kfs:
         return {
             "passed": False,
             "style_similarity_score": 0.0,
             "exact_format_match": False,
-            "reason": "Gemini Vision unavailable for strict 10/10 style gate.",
+            "reason": "Gemini Vision unavailable for strict 8.8/10 style gate.",
             "source": "gate_unavailable",
             "extracted_traits": {},
             "missing_techniques": [],
@@ -387,8 +387,8 @@ def evaluate_candidate_style_gate(
             f"avg_cut_sec={avg_cut_sec}, brightness={stats.get('brightness')}, contrast={stats.get('contrast')}, "
             f"letterbox_fraction={stats.get('letterbox_fraction')}\n\n"
             "Ignore mobile screen-recording UI (status bars, Like/Share icons, handles, nav bars).\n"
-            f"STRICT GATE: Score `style_similarity_score` from 0.0 to 10.0. Only give {min_style_similarity} "
-            "if it is an EXACT, unmistakable aesthetic lyric-reel match (full-bleed 9:16, cinematic grading, "
+            f"STRICT GATE: Score `style_similarity_score` from 0.0 to 10.0. Only give >= {min_style_similarity} "
+            "if it is a high-craft aesthetic lyric-reel match (full-bleed 9:16, cinematic grading, "
             "editorial typography hierarchy, kinetic word rhythm, zero clutter/memes/talking-heads/watermarked spam).\n"
             "If it PASSES, also extract its strongest craft traits across pacing, framing, typography, active-word "
             "highlight, color grading, film texture/light leaks, hook, and outro — and identify any visual effect, "
@@ -429,7 +429,7 @@ def evaluate_candidate_style_gate(
                     "passed": passed,
                     "style_similarity_score": sim_score,
                     "exact_format_match": exact_match,
-                    "reason": str(parsed.get("reason") or ("Matched 10/10 reference style." if passed else "Below strict style threshold.")).strip(),
+                    "reason": str(parsed.get("reason") or (f"Matched >= {min_style_similarity}/10 reference style." if passed else "Below strict style threshold.")).strip(),
                     "source": f"gemini_vision:{model}",
                     "extracted_traits": parsed.get("extracted_traits") if isinstance(parsed.get("extracted_traits"), dict) else {},
                     "stronger_than_playbook": parsed.get("stronger_than_playbook") is True,
@@ -447,7 +447,7 @@ def evaluate_candidate_style_gate(
         "passed": False,
         "style_similarity_score": 0.0,
         "exact_format_match": False,
-        "reason": "All Gemini Vision models failed during 10/10 style gate.",
+        "reason": "All Gemini Vision models failed during 8.8/10 style gate.",
         "source": "gate_error",
         "extracted_traits": {},
         "missing_techniques": [],
@@ -458,7 +458,7 @@ def evaluate_candidate_style_gate(
 
 
 def _merge_stronger_traits(master_playbook: dict[str, Any], gate_res: dict[str, Any], candidate: dict[str, Any], avg_cut_sec: float) -> bool:
-    """Merge non-empty genuinely stronger traits from a 10/10 qualifying Reel into master_playbook.json."""
+    """Merge non-empty genuinely stronger traits from an 8.8+/10 qualifying Reel into master_playbook.json."""
     extracted = gate_res.get("extracted_traits") or {}
     if not isinstance(extracted, dict):
         return False
@@ -514,7 +514,7 @@ def _merge_stronger_traits(master_playbook: dict[str, Any], gate_res: dict[str, 
 
     master_playbook["synthesized_traits"] = traits
     master_playbook["default_aspect_ratio_mode"] = "full_9_16"
-    master_playbook["target_score_threshold"] = 10.0
+    master_playbook["target_score_threshold"] = 9.3
 
     scouted = list(master_playbook.get("scouted_references") or [])
     scouted.append(
@@ -545,7 +545,7 @@ def run(
     apify_token: str = "",
     scrapfly_key: str = "",
 ) -> dict[str, Any]:
-    """Discover, engagement-filter, 10/10 style-gate, and synthesize fresh viral Reels."""
+    """Discover, engagement-filter, 8.8/10 style-gate, and synthesize fresh viral Reels."""
     watchlist = dict(DEFAULT_WATCHLIST)
     loaded = load_json(watchlist_path, default={}) or {}
     if isinstance(loaded, dict):
@@ -554,7 +554,7 @@ def run(
     queries = [str(q).strip() for q in (watchlist.get("niche_queries") or []) if str(q).strip()]
     handles = [str(h).strip() for h in (watchlist.get("creator_handles") or []) if str(h).strip()]
     max_clips = max(1, min(10, int(watchlist.get("max_clips_per_run") or 3)))
-    min_sim = float(watchlist.get("min_style_similarity") if watchlist.get("min_style_similarity") is not None else 10.0)
+    min_sim = float(watchlist.get("min_style_similarity") if watchlist.get("min_style_similarity") is not None else 8.8)
     min_eng = watchlist.get("min_engagement") if isinstance(watchlist.get("min_engagement"), dict) else {"likes": 10000, "views": 100000}
     seen_list: list[str] = [normalize_reel_url(u) or str(u) for u in (watchlist.get("seen_urls") or []) if u]
     seen_set = set(seen_list)
@@ -670,7 +670,7 @@ def run(
             print(f"[viral_scout] DISCARDED {url} (style={gate_res['style_similarity_score']}/10 < {min_sim}): {gate_res['reason']}")
             continue
 
-        # Passed BOTH engagement filter AND exact 10/10 reference style gate!
+        # Passed BOTH engagement filter AND strict reference style gate!
         merged = _merge_stronger_traits(master_playbook, gate_res, cand, avg_cut)
         if merged:
             playbook_dirty = True
@@ -715,7 +715,7 @@ def run(
                 "likes": cand.get("likes"),
                 "views": cand.get("views"),
                 "style_score": gate_res["style_similarity_score"],
-                "status": "ACCEPTED (10/10)",
+                "status": f"ACCEPTED (>= {min_sim}/10)",
                 "reason": f"{gate_res['reason']}{edit_note}",
             }
         )

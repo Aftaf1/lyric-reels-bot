@@ -1,0 +1,276 @@
+"""Agent 3: Metaphor Analyst.
+
+Breaks the 15–18s audio hook into 5–6 tightly timed lyric phrases (1.5–3s each),
+defaulting to Romanized lyrics (e.g., Hinglish) for non-English songs (using native
+script only when it genuinely elevates visual aesthetics), and translates every
+phrase into a grounded, human-relatable visual metaphor with zero literal clichés
+and zero text inside generated images.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+from typing import Any, Optional
+
+from agents.utils import (
+    clamp,
+    extract_json_object,
+    gemini_generate_json,
+    gemini_model_candidates,
+    make_gemini_client,
+    upload_and_wait_gemini_file,
+)
+
+BANNED_CLICHE_TERMS = [
+    "broken heart",
+    "floating heart",
+    "musical note",
+    "music notes",
+    "crying eye",
+    "teardrop close up",
+    "couple kissing",
+    "neon text",
+    "lyrics written",
+    "glowing words",
+]
+
+
+def _normalize_phrases(raw_phrases: list[dict], hook_duration: float) -> list[dict]:
+    cleaned: list[dict] = []
+    for item in raw_phrases:
+        if not isinstance(item, dict):
+            continue
+        lyric = re.sub(r"\s+", " ", str(item.get("lyric") or "")).strip()
+        metaphor = re.sub(r"\s+", " ", str(item.get("metaphor_concept") or "")).strip()
+        img_prompt = re.sub(r"\s+", " ", str(item.get("image_prompt") or "")).strip()
+        if not lyric or not metaphor:
+            continue
+        if not img_prompt:
+            img_prompt = f"cinematic human moment capturing {metaphor}, moody natural light, atmospheric film photography"
+        if "no text" not in img_prompt.lower():
+            img_prompt = f"{img_prompt}, no text, no letters, no words, no watermark"
+        cleaned.append(
+            {
+                "lyric": lyric,
+                "english_meaning": str(item.get("english_meaning") or lyric).strip(),
+                "metaphor_concept": metaphor,
+                "image_prompt": img_prompt,
+                "emotion_intensity": round(clamp(float(item.get("emotion_intensity") or 0.7), 0.2, 1.0), 2),
+                "kinetic_cue": str(item.get("kinetic_cue") or "fade_rise").strip(),
+            }
+        )
+
+    cleaned = cleaned[:6]
+    if len(cleaned) < 5:
+        raise ValueError("Need at least 5 lyric phrases.")
+
+    # Evenly distribute tightly timed phrase windows (1.5–3.5s) across the exact hook duration
+    n = len(cleaned)
+    seg = hook_duration / n
+    result = []
+    cursor = 0.0
+    for idx, p in enumerate(cleaned):
+        start = round(cursor, 2)
+        end = round(hook_duration if idx == n - 1 else cursor + seg, 2)
+        cursor = end
+        result.append(
+            {
+                "index": idx + 1,
+                "start_sec": start,
+                "end_sec": end,
+                "duration_sec": round(end - start, 2),
+                **p,
+            }
+        )
+    return result
+
+
+def _fallback_metaphor_plan(track_info: dict, critic_feedback: str = "") -> dict:
+    hook_duration = float(track_info.get("hook_duration_sec") or 17.0)
+    hint = str(track_info.get("hook_lyrics_hint") or "").strip()
+    title = str(track_info.get("title") or "Untitled").strip()
+    lang = str(track_info.get("language") or "Hindi").strip()
+
+    seed_words = [seg.strip() for seg in re.split(r"[,;/\n]+", hint) if seg.strip()]
+    base_phrases = [
+        {
+            "lyric": seed_words[0] if len(seed_words) > 0 else f"Raat phir se le aayi naam — {title}",
+            "english_meaning": "The quiet night brings the memory back immediately.",
+            "metaphor_concept": "An unplayed vinyl record resting beside a cold half-empty mug on a rain-lit desk.",
+            "image_prompt": "unplayed vinyl record next to a cooling ceramic mug on a wooden desk beside a rain-streaked window, deep shadows, atmospheric cinema photography, no text, no letters, no watermark",
+            "emotion_intensity": 0.78,
+            "kinetic_cue": "pop_scale",
+        },
+        {
+            "lyric": seed_words[1] if len(seed_words) > 1 else "Bheed mein bhi dil akela reh gaya",
+            "english_meaning": "Even surrounded by people, the silence feels loud.",
+            "metaphor_concept": "A single commuter standing completely still while motion-blurred crowds stream past under fluorescent subway lights.",
+            "image_prompt": "single person standing still in a crowded train station while commuters blur past in long exposure, cinematic solitude, shallow depth of field, no text, no signs, no watermark",
+            "emotion_intensity": 0.85,
+            "kinetic_cue": "fade_rise",
+        },
+        {
+            "lyric": "Har chuppi mein teri aawaaz si lagti",
+            "english_meaning": "Every pause still carries an echo of your voice.",
+            "metaphor_concept": "Dust motes suspended in a narrow doorway beam over an untouched chair in a quiet apartment.",
+            "image_prompt": "dust motes drifting in a single shaft of evening sunlight across an empty wooden chair inside a quiet apartment, poetic minimalism, analog film texture, no text, no watermark",
+            "emotion_intensity": 0.80,
+            "kinetic_cue": "fade_rise",
+        },
+        {
+            "lyric": "Waqt aage chala, yaadein wahin ruki",
+            "english_meaning": "Time moved forward while memory stayed frozen in place.",
+            "metaphor_concept": "A fogged rear car window watching golden streetlights shrink into distant rain bokeh.",
+            "image_prompt": "view through a fogged car rear window at night with glowing amber streetlights fading into wet road bokeh, nostalgic long exposure, moody cinema still, no text, no watermark",
+            "emotion_intensity": 0.88,
+            "kinetic_cue": "pop_scale",
+        },
+        {
+            "lyric": "Bas ek jhalak ko phir dil maanta hai",
+            "english_meaning": "A quiet longing for just one more fleeting glance.",
+            "metaphor_concept": "A hand reaching slightly toward warm dusk light through sheer fluttering linen curtains.",
+            "image_prompt": "silhouette of a hand brushing sheer fluttering linen curtains against warm twilight sky, tender restraint, tactile fine art film frame, no text, no letters, no watermark",
+            "emotion_intensity": 0.92,
+            "kinetic_cue": "fade_rise",
+        },
+    ]
+
+    if hook_duration >= 16.5:
+        base_phrases.append(
+            {
+                "lyric": "Phir se chal pade bina kahe",
+                "english_meaning": "Walking forward gently even with things left unsaid.",
+                "metaphor_concept": "Wet footsteps stretching down an empty midnight footpath fading into silver mist.",
+                "image_prompt": "empty wet city footpath after rain illuminated by a distant pale streetlamp vanishing into mist, quiet resolve, cinematic film frame, no text, no watermark",
+                "emotion_intensity": 0.72,
+                "kinetic_cue": "fade_rise",
+            }
+        )
+
+    return {
+        "language": lang,
+        "script_mode": "romanized",
+        "script_font_hint": "",
+        "emotional_arc": "quiet recognition -> crowded loneliness -> aching pause -> release",
+        "phrases": _normalize_phrases(base_phrases, hook_duration),
+        "source": "fallback_metaphors" + ("_revised" if critic_feedback else ""),
+    }
+
+
+def _analyze_audio_phrases_multimodal(
+    raw_audio_path: Path,
+    prompt: str,
+    gemini_api_key: str,
+) -> tuple[dict, str]:
+    last_err: Optional[Exception] = None
+    for api_ver in ("v1beta", None):
+        client = make_gemini_client(gemini_api_key, api_version=api_ver)
+        uploaded = None
+        try:
+            uploaded = upload_and_wait_gemini_file(client, raw_audio_path)
+            for model in gemini_model_candidates():
+                try:
+                    resp = client.models.generate_content(model=model, contents=[uploaded, prompt])
+                    parsed = extract_json_object(getattr(resp, "text", "") or "")
+                    return parsed, f"gemini_audio:{model}"
+                except Exception as exc:  # noqa: BLE001
+                    last_err = exc
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+        finally:
+            if uploaded is not None:
+                try:
+                    client.files.delete(name=uploaded.name)
+                except Exception:  # noqa: BLE001
+                    pass
+    raise RuntimeError(f"Gemini audio phrase analysis failed: {last_err}")
+
+
+def run(
+    track_info: dict,
+    gemini_api_key: str = "",
+    critic_feedback: str = "",
+    attempt: int = 1,
+) -> dict:
+    """Produce 5–6 tightly timed Romanized phrases with human-relatable visual metaphors."""
+    hook_duration = float(track_info.get("hook_duration_sec") or 17.0)
+    raw_audio_path = Path(track_info["raw_audio_path"]) if track_info.get("raw_audio_path") else None
+    language = str(track_info.get("language") or "Auto")
+
+    feedback_block = (
+        f"\nREVISION FEEDBACK FROM CRITIC (MUST FIX ON ATTEMPT {attempt}):\n{critic_feedback}\n"
+        if critic_feedback
+        else ""
+    )
+
+    prompt = (
+        "You are a poetic music-video metaphor analyst for @lyrisongs.\n"
+        f"Track: '{track_info.get('title')}' by {track_info.get('artist')} ({language}, mood: {track_info.get('mood_hint')}).\n"
+        f"Hook duration: {hook_duration:.2f}s. Hint: {track_info.get('hook_lyrics_hint', '')}.\n"
+        "Break this 15–18s hook into 5 or 6 tightly timed short caption phrases (about 1.5–3.2s each).\n"
+        "LANGUAGE & SCRIPT RULE:\n"
+        "- Default strictly to ROMANIZED lyrics (e.g., Hinglish, romanized Punjabi/Tamil) for ALL non-English songs.\n"
+        "- Use native script ONLY if it truly elevates the Reel's visual artistry (otherwise set script_mode='romanized').\n"
+        "METAPHOR RULE:\n"
+        "- Turn EVERY phrase into a specific, grounded, human-relatable visual metaphor (objects, light, distance, hands, windows, solitude, weather, everyday cinema).\n"
+        "- Ban literal clichés (no broken hearts, no floating hearts, no crying eye close-ups, no musical notes, no couples kissing generically).\n"
+        "- Every image_prompt MUST forbid text/letters/words/watermarks inside the image.\n"
+        f"{feedback_block}"
+        "Return ONLY valid JSON:\n"
+        "{\n"
+        '  "language": "...",\n'
+        '  "script_mode": "romanized | native",\n'
+        '  "script_font_hint": "" or "Noto Sans Devanagari | Noto Sans Tamil | ...",\n'
+        '  "emotional_arc": "concise progression across the 5-6 shots",\n'
+        '  "phrases": [\n'
+        "    {\n"
+        '      "start_sec": 0.0,\n'
+        '      "end_sec": 2.8,\n'
+        '      "lyric": "short romanized phrase (3-8 words)",\n'
+        '      "english_meaning": "plain emotional meaning",\n'
+        '      "metaphor_concept": "specific human-relatable cinematic metaphor (no clichés)",\n'
+        '      "image_prompt": "detailed scene description evoking the metaphor, no text, no letters, no watermark",\n'
+        '      "emotion_intensity": 0.8,\n'
+        '      "kinetic_cue": "fade_rise | pop_scale | type_reveal"\n'
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
+
+    if gemini_api_key:
+        # Try multimodal audio upload first so phrases match the real audio hook!
+        if raw_audio_path and raw_audio_path.exists():
+            try:
+                data, source = _analyze_audio_phrases_multimodal(raw_audio_path, prompt, gemini_api_key)
+                phrases = _normalize_phrases(data.get("phrases") or [], hook_duration)
+                result = {
+                    "language": str(data.get("language") or language),
+                    "script_mode": "native" if data.get("script_mode") == "native" else "romanized",
+                    "script_font_hint": str(data.get("script_font_hint") or "").strip(),
+                    "emotional_arc": str(data.get("emotional_arc") or "").strip(),
+                    "phrases": phrases,
+                    "source": source,
+                }
+                print(f"[metaphor_analyst] Built {len(phrases)} metaphor phrases from audio ({source}, script={result['script_mode']}).")
+                return result
+            except Exception as exc:  # noqa: BLE001
+                print(f"[metaphor_analyst] Multimodal audio path failed ({exc}); retrying text-based Gemini planning.")
+
+        try:
+            data, model = gemini_generate_json(gemini_api_key, prompt)
+            phrases = _normalize_phrases(data.get("phrases") or [], hook_duration)
+            result = {
+                "language": str(data.get("language") or language),
+                "script_mode": "native" if data.get("script_mode") == "native" else "romanized",
+                "script_font_hint": str(data.get("script_font_hint") or "").strip(),
+                "emotional_arc": str(data.get("emotional_arc") or "").strip(),
+                "phrases": phrases,
+                "source": f"gemini_text:{model}",
+            }
+            print(f"[metaphor_analyst] Built {len(phrases)} metaphor phrases via text ({model}, script={result['script_mode']}).")
+            return result
+        except Exception as exc:  # noqa: BLE001
+            print(f"[metaphor_analyst] Gemini text planning failed ({exc}); using curated fallback metaphors.")
+
+    return _fallback_metaphor_plan(track_info, critic_feedback=critic_feedback)

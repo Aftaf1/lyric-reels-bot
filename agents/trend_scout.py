@@ -1,0 +1,415 @@
+"""Agent 2: Trend Scout.
+
+Selects a trending India or Global track (Hindi, English, Punjabi, Tamil, indie, etc.)
+that has not been used in `history.json`, locates the YouTube track, and extracts
+the exact 15–18s viral hook using `yt-dlp` (with `YT_COOKIES`) + FFmpeg.
+
+STRICT RULE: Never falls back to synthetic audio. Raises RuntimeError if download
+or extraction fails.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from typing import Any, Optional
+
+import numpy as np
+
+from agents.utils import clamp, gemini_generate_json, load_json, normalize_key, temporary_cookie_file
+
+CURATED_TRENDING_POOL = [
+    {
+        "title": "Husn",
+        "artist": "Anuv Jain",
+        "language": "Hindi",
+        "region": "India",
+        "mood_hint": "longing heartbreak acoustic indie",
+        "energy_level": "moody",
+        "search_query": "Husn Anuv Jain official audio",
+        "hook_lyrics_hint": "Dekho dekho kaisi baatein yahan ki, saath reh ke bhi dooriyaan",
+    },
+    {
+        "title": "Jhol",
+        "artist": "Maanu x Annural Khalid",
+        "language": "Urdu/Punjabi",
+        "region": "India/South Asia",
+        "mood_hint": "warm soulful late night romance",
+        "energy_level": "moody",
+        "search_query": "Jhol Maanu Annural Khalid Coke Studio audio",
+        "hook_lyrics_hint": "Chann vekheya te yaad teri aayi",
+    },
+    {
+        "title": "Aasa Kooda",
+        "artist": "Sai Abhyankkar",
+        "language": "Tamil",
+        "region": "India",
+        "mood_hint": "bright upbeat indie viral groove",
+        "energy_level": "upbeat",
+        "search_query": "Aasa Kooda Sai Abhyankkar audio",
+        "hook_lyrics_hint": "Aasa kooda vechen un mela",
+    },
+    {
+        "title": "Birds of a Feather",
+        "artist": "Billie Eilish",
+        "language": "English",
+        "region": "Global",
+        "mood_hint": "bittersweet warm devotion nostalgic pop",
+        "energy_level": "mid",
+        "search_query": "Birds of a Feather Billie Eilish official audio",
+        "hook_lyrics_hint": "Birds of a feather we should stick together",
+    },
+    {
+        "title": "Tauba Tauba",
+        "artist": "Karan Aujla",
+        "language": "Punjabi",
+        "region": "India/Global",
+        "mood_hint": "high energy confident night drive anthem",
+        "energy_level": "upbeat",
+        "search_query": "Tauba Tauba Karan Aujla official audio",
+        "hook_lyrics_hint": "Husn tera tauba tauba",
+    },
+    {
+        "title": "Jo Tum Mere Ho",
+        "artist": "Anuv Jain",
+        "language": "Hindi",
+        "region": "India",
+        "mood_hint": "vulnerable quiet rain nostalgia",
+        "energy_level": "moody",
+        "search_query": "Jo Tum Mere Ho Anuv Jain official audio",
+        "hook_lyrics_hint": "Jo tum mere ho toh main kuch nahi maangoon",
+    },
+    {
+        "title": "Sailor Song",
+        "artist": "Gigi Perez",
+        "language": "English",
+        "region": "Global",
+        "mood_hint": "raw aching midnight indie folk",
+        "energy_level": "moody",
+        "search_query": "Sailor Song Gigi Perez official audio",
+        "hook_lyrics_hint": "I saw her in the rightest way",
+    },
+    {
+        "title": "Choo Lo",
+        "artist": "The Local Train",
+        "language": "Hindi",
+        "region": "India",
+        "mood_hint": "aching nostalgic indie rock catharsis",
+        "energy_level": "mid",
+        "search_query": "Choo Lo The Local Train official audio",
+        "hook_lyrics_hint": "Khada hoon aaj bhi wahin",
+    },
+]
+
+
+def _song_key(title: str, artist: str) -> str:
+    return f"{normalize_key(title)}::{normalize_key(artist)}"
+
+
+def _used_song_keys(history: dict) -> set[str]:
+    keys: set[str] = set()
+    for entry in history.get("reels") or []:
+        if entry.get("song_key"):
+            keys.add(str(entry["song_key"]))
+        elif entry.get("song_title") or entry.get("artist"):
+            keys.add(_song_key(str(entry.get("song_title", "")), str(entry.get("artist", ""))))
+    return keys
+
+
+def _pick_candidates(
+    gemini_api_key: str,
+    used_keys: set[str],
+    title_override: str = "",
+    artist_override: str = "",
+    song_query_override: str = "",
+    song_url_override: str = "",
+) -> list[dict]:
+    if song_url_override or song_query_override or title_override:
+        title = title_override or song_query_override or "Selected Track"
+        artist = artist_override or "Unknown Artist"
+        return [
+            {
+                "title": title,
+                "artist": artist,
+                "language": os.getenv("SONG_LANGUAGE", "Auto").strip() or "Auto",
+                "region": "Custom",
+                "mood_hint": os.getenv("THEME", "emotional viral lyric hook").strip(),
+                "energy_level": os.getenv("ENERGY_LEVEL", "mid").strip() or "mid",
+                "search_query": song_query_override or f"{title} {artist} official audio",
+                "direct_url": song_url_override,
+                "hook_lyrics_hint": os.getenv("LYRICS_TEXT", "").strip(),
+            }
+        ]
+
+    avoid_list = sorted(used_keys)[-40:]
+    if gemini_api_key:
+        prompt = (
+            "You are a music trend scout for @lyrisongs, a viral Instagram lyric Reels account.\n"
+            "Recommend 3 currently popular or evergreen-viral India or Global songs suitable for a 15–18s lyric Reel.\n"
+            "Mix languages across picks (Hindi, English, Punjabi, Tamil, indie, etc.) with emotionally gripping hooks.\n"
+            f"Do NOT repeat any of these previously used songs: {avoid_list}\n"
+            "Return ONLY valid JSON:\n"
+            "{\n"
+            '  "candidates": [\n'
+            "    {\n"
+            '      "title": "Song Title",\n'
+            '      "artist": "Artist Name",\n'
+            '      "language": "Hindi | English | Punjabi | Tamil | ...",\n'
+            '      "region": "India | Global",\n'
+            '      "mood_hint": "short mood tags",\n'
+            '      "energy_level": "moody | mid | upbeat",\n'
+            '      "search_query": "exact YouTube search query for official audio",\n'
+            '      "hook_lyrics_hint": "brief hint of the most viral chorus phrase (romanized if non-English)",\n'
+            '      "approx_hook_start_sec": 45\n'
+            "    }\n"
+            "  ]\n"
+            "}"
+        )
+        for enable_search in (True, False):
+            try:
+                data, model = gemini_generate_json(gemini_api_key, prompt, enable_search=enable_search)
+                raw_cands = data.get("candidates") or []
+                filtered = []
+                for c in raw_cands:
+                    if not isinstance(c, dict) or not c.get("title"):
+                        continue
+                    key = _song_key(str(c.get("title", "")), str(c.get("artist", "")))
+                    if key in used_keys:
+                        continue
+                    c.setdefault("search_query", f"{c['title']} {c.get('artist', '')} official audio")
+                    filtered.append(c)
+                if filtered:
+                    print(f"[trend_scout] Selected {len(filtered)} fresh song candidates via Gemini ({model}, search={enable_search}).")
+                    return filtered
+            except Exception as exc:  # noqa: BLE001
+                print(f"[trend_scout] Gemini candidate discovery failed (search={enable_search}): {exc}")
+
+    # Deterministic fallback selection pool (audio itself MUST still download from YouTube!)
+    fresh_pool = [c for c in CURATED_TRENDING_POOL if _song_key(c["title"], c["artist"]) not in used_keys]
+    if not fresh_pool:
+        fresh_pool = list(CURATED_TRENDING_POOL)
+    print("[trend_scout] Using curated trending candidate list (will download real audio via yt-dlp).")
+    return fresh_pool[:3]
+
+
+def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -> dict:
+    import yt_dlp
+
+    target = str(candidate.get("direct_url") or "").strip()
+    if not target:
+        query = str(candidate.get("search_query") or f"{candidate['title']} {candidate.get('artist', '')} audio").strip()
+        target = f"ytsearch1:{query}"
+
+    out_tmpl = str(tmp_dir / f"full_track_{idx}.%(ext)s")
+    with temporary_cookie_file(yt_cookies, tmp_dir) as cookie_path:
+        ydl_opts: dict[str, Any] = {
+            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "outtmpl": out_tmpl,
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "retries": 3,
+            "socket_timeout": 30,
+        }
+        if cookie_path:
+            ydl_opts["cookiefile"] = str(cookie_path)
+            print("[trend_scout] Applying YT_COOKIES to yt-dlp.")
+
+        print(f"[trend_scout] Downloading candidate track: {candidate.get('title')} — {candidate.get('artist')} ({target})")
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(target, download=True)
+            if info and "entries" in info:
+                entries = [e for e in info["entries"] if e]
+                if not entries:
+                    raise RuntimeError(f"No YouTube results found for {target}")
+                info = entries[0]
+
+    downloaded = sorted(
+        p for p in tmp_dir.glob(f"full_track_{idx}.*") if p.is_file() and p.stat().st_size > 20_000
+    )
+    if not downloaded:
+        raise RuntimeError(f"yt-dlp produced no valid audio file for {candidate.get('title')}")
+
+    return {
+        "full_audio_path": downloaded[0],
+        "youtube_url": (info or {}).get("webpage_url") or target,
+        "youtube_id": (info or {}).get("id") or "",
+        "video_title": (info or {}).get("title") or candidate.get("title", ""),
+        "full_duration_sec": float((info or {}).get("duration") or 0.0),
+    }
+
+
+def _find_best_hook_start(audio_path: Path, full_duration: float, hook_duration: float, approx_start: Optional[float] = None) -> float:
+    """Locate the highest-energy 15–18s chorus/hook window (skipping intro/outro tails)."""
+    if full_duration <= hook_duration + 2.0:
+        return 0.0
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return max(0.0, min(full_duration - hook_duration, approx_start or full_duration * 0.28))
+
+    try:
+        # Decode mono 8kHz float PCM quickly via FFmpeg for RMS energy envelope analysis
+        cmd = [
+            ffmpeg_bin,
+            "-nostats",
+            "-loglevel",
+            "error",
+            "-i",
+            str(audio_path),
+            "-ac",
+            "1",
+            "-ar",
+            "8000",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ]
+        raw_pcm = subprocess.check_output(cmd)
+        samples = np.frombuffer(raw_pcm, dtype=np.float32)
+        sr = 8000
+        total_sec = len(samples) / sr
+        if total_sec <= hook_duration + 2.0:
+            return 0.0
+
+        hop = sr // 2  # 0.5s windows
+        n_hops = len(samples) // hop
+        trimmed = samples[: n_hops * hop].reshape(n_hops, hop)
+        rms = np.sqrt(np.mean(trimmed**2, axis=1) + 1e-12)
+
+        win_hops = int(round(hook_duration * 2))
+        if win_hops >= len(rms):
+            return 0.0
+
+        csum = np.concatenate(([0.0], np.cumsum(rms)))
+        window_energy = (csum[win_hops:] - csum[:-win_hops]) / win_hops
+
+        # Restrict to middle body of track (avoid cold intros and fade-out outros)
+        min_idx = max(0, int(len(rms) * 0.14))
+        max_idx = max(min_idx + 1, min(len(window_energy), int(len(rms) * 0.78)))
+        scores = window_energy[min_idx:max_idx].copy()
+
+        # Softly bias toward Gemini's estimated hook timestamp when provided
+        if approx_start is not None and 5.0 < approx_start < total_sec - hook_duration:
+            centers = (np.arange(min_idx, max_idx) * 0.5)
+            gauss_bias = 1.0 + 0.22 * np.exp(-((centers - approx_start) / 28.0) ** 2)
+            scores = scores * gauss_bias
+
+        best_idx = min_idx + int(np.argmax(scores))
+        start_sec = best_idx * 0.5
+        return round(clamp(start_sec, 0.0, max(0.0, total_sec - hook_duration)), 2)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[trend_scout] Energy peak scan failed ({exc}); using approx start.")
+        return round(clamp(approx_start or full_duration * 0.28, 0.0, max(0.0, full_duration - hook_duration)), 2)
+
+
+def _extract_hook_wav(full_audio: Path, start_sec: float, duration_sec: float, out_wav: Path) -> None:
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg not found on PATH; cannot extract hook segment.")
+
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-nostats",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{start_sec:.2f}",
+        "-i",
+        str(full_audio),
+        "-t",
+        f"{duration_sec:.2f}",
+        "-vn",
+        "-ac",
+        "2",
+        "-ar",
+        "44100",
+        "-c:a",
+        "pcm_s16le",
+        str(out_wav),
+    ]
+    subprocess.run(cmd, check=True)
+    if not out_wav.exists() or out_wav.stat().st_size < 100_000:
+        raise RuntimeError(f"Extracted hook WAV is missing or too small: {out_wav}")
+
+
+def run(
+    history_path: Path = Path("history.json"),
+    tmp_dir: Path = Path("output/.tmp"),
+    gemini_api_key: str = "",
+    yt_cookies: str = "",
+) -> dict:
+    """Pick a fresh trending track, download via yt-dlp + YT_COOKIES, and extract 15–18s hook WAV."""
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    history = load_json(history_path, default={"version": 1, "reels": []})
+    used_keys = _used_song_keys(history)
+
+    hook_duration = clamp(float(os.getenv("HOOK_DURATION_SEC", "17") or 17), 15.0, 18.0)
+    forced_start_raw = os.getenv("AUDIO_START_SEC", "").strip()
+    forced_start = max(0.0, float(forced_start_raw)) if forced_start_raw else None
+
+    candidates = _pick_candidates(
+        gemini_api_key=gemini_api_key,
+        used_keys=used_keys,
+        title_override=os.getenv("SONG_TITLE", "").strip(),
+        artist_override=os.getenv("SONG_ARTIST", "").strip(),
+        song_query_override=os.getenv("SONG_QUERY", "").strip(),
+        song_url_override=os.getenv("SONG_URL", "").strip(),
+    )
+
+    errors: list[str] = []
+    for idx, candidate in enumerate(candidates):
+        try:
+            dl_meta = _download_track(candidate, yt_cookies=yt_cookies, tmp_dir=tmp_dir, idx=idx)
+            approx_raw = candidate.get("approx_hook_start_sec")
+            approx_start = float(approx_raw) if approx_raw is not None else None
+            hook_start = (
+                forced_start
+                if forced_start is not None
+                else _find_best_hook_start(
+                    dl_meta["full_audio_path"],
+                    full_duration=dl_meta["full_duration_sec"],
+                    hook_duration=hook_duration,
+                    approx_start=approx_start,
+                )
+            )
+            hook_wav = tmp_dir / "hook_raw.wav"
+            _extract_hook_wav(dl_meta["full_audio_path"], hook_start, hook_duration, hook_wav)
+            # Clean up full downloaded track promptly
+            dl_meta["full_audio_path"].unlink(missing_ok=True)
+
+            title = str(candidate.get("title") or dl_meta["video_title"]).strip()
+            artist = str(candidate.get("artist") or "Unknown Artist").strip()
+            result = {
+                "title": title,
+                "artist": artist,
+                "song_key": _song_key(title, artist),
+                "language": str(candidate.get("language") or "Auto").strip(),
+                "region": str(candidate.get("region") or "India/Global").strip(),
+                "mood_hint": str(candidate.get("mood_hint") or "emotional").strip(),
+                "energy_level": str(candidate.get("energy_level") or "mid").strip().lower(),
+                "hook_lyrics_hint": str(candidate.get("hook_lyrics_hint") or "").strip(),
+                "search_query": str(candidate.get("search_query") or ""),
+                "youtube_url": dl_meta["youtube_url"],
+                "youtube_id": dl_meta["youtube_id"],
+                "hook_start_sec": hook_start,
+                "hook_duration_sec": hook_duration,
+                "raw_audio_path": str(hook_wav),
+            }
+            print(
+                f"[trend_scout] Hook extracted: '{title}' by {artist} "
+                f"({result['language']}, {hook_start:.1f}s -> {hook_start + hook_duration:.1f}s)"
+            )
+            return result
+        except Exception as exc:  # noqa: BLE001
+            msg = f"{candidate.get('title')}: {exc}"
+            errors.append(msg)
+            print(f"[trend_scout] Candidate failed: {msg}")
+
+    raise RuntimeError(
+        "Trend Scout failed to download/extract a real audio hook (synthetic audio fallback is strictly disabled). "
+        f"Errors: {' | '.join(errors)}"
+    )

@@ -1,0 +1,310 @@
+{
+  "version": 1,
+  "brand_handle": "lyrisongs",
+  "aspect_ratio_modes": {
+    "full_9_16": {
+      "label": "Full-Bleed 9:16",
+      "canvas": [1080, 1920],
+      "viewport": [1080, 1920],
+      "flux_size": [576, 1024],
+      "best_for": ["immersive portraits", "rain windows", "intimate POV", "editorial posters"]
+    },
+    "letterbox_16_9": {
+      "label": "Cinematic Letterbox 16:9",
+      "canvas": [1080, 1920],
+      "viewport": [1080, 608],
+      "flux_size": [1024, 576],
+      "best_for": ["wide silhouettes", "neon cinema", "B&W noir", "moody film stills"]
+    },
+    "rotated_16_9": {
+      "label": "Rotated Widescreen 16:9",
+      "canvas": [1080, 1920],
+      "viewport": [1920, 1080],
+      "flux_size": [1024, 576],
+      "rotate_cw_degrees": 90,
+      "rotate_icon_sec": 1.0,
+      "best_for": ["anamorphic horizons", "highway night drives", "theatre-feel emotional climaxes"]
+    }
+  },
+  "hook_patterns": [
+    "Open on peak visual contrast at frame 0 with an immediate beat-drop cut at 0.3–0.6s.",
+    "Pair a stark human silhouette or extreme close-up with a 3–5 word relatable micro-hook.",
+    "Trigger a brief white/exposure flash on the very first vocal syllable to interrupt scrolling.",
+    "For rotated_16_9 Reels, show a crisp upright rotate-phone icon for 1.0s before the first drop.",
+    "Start mid-emotion (no slow intro fade from black); make frame 1 feel like a paused movie still."
+  ],
+  "winning_transitions": [
+    "flash_white",
+    "flash_accent",
+    "film_burn",
+    "hard_cut"
+  ],
+  "camera_perspectives": [
+    "extreme_close_up",
+    "wide_silhouette",
+    "pov",
+    "overhead",
+    "low_angle_tracking",
+    "over_the_shoulder",
+    "reflection_frame"
+  ],
+  "archetypes": [
+    {
+      "id": "gothic_crimson_gold_collage",
+      "name": "Gothic Crimson & Gold Collage",
+      "mood_tags": ["intense", "heartbreak", "obsessive", "dark", "dramatic", "devotion"],
+      "color_palette": {
+        "bg": "#120608",
+        "primary": "#9E1B24",
+        "secondary": "#D4AF37",
+        "text": "#F7F1E5",
+        "accent": "#E5B94C"
+      },
+      "art_direction_prompt": "gothic dark romance editorial collage aesthetic, deep oxblood crimson shadows, antique tarnished gold leaf highlights, velvet darkness, chiaroscuro lighting, rich film texture, symbolic fine-art still life photography, no text, no letters, no watermark",
+      "preferred_aspect_modes": ["full_9_16", "letterbox_16_9"],
+      "typography_pair": {
+        "display_font": "Cinzel",
+        "display_weight": "700",
+        "body_font": "Cormorant Garamond",
+        "body_weight": "600",
+        "animation_style": "fade_rise"
+      },
+      "pacing": {
+        "avg_shot_sec": 2.6,
+        "cut_energy": "dramatic",
+        "hook_window_sec": 1.8,
+        "transition_style": "flash_accent"
+      },
+      "branding_affinity": "minimal_watermark",
+      "grain_strength": 0.08,
+      "vignette_strength": 0.55,
+      "metaphor_guidance": "Tactile poetic symbols: wax seals, rain-drenched iron gates, single flickering taper candle, tangled silk thread, shattered mirror glint.",
+      "outro_style": "white_flash_lyrisongs"
+    },
+    {
+      "id": "wong_kar_wai_neon_rain",
+      "name": "90s Wong Kar-wai Neon Rain",
+      "mood_tags": ["longing", "late_night", "city", "rain", "nostalgia", "moody", "lonely"],
+      "color_palette": {
+        "bg": "#071110",
+        "primary": "#0F766E",
+        "secondary": "#E11D48",
+        "text": "#FEF3C7",
+        "accent": "#34D399"
+      },
+      "art_direction_prompt": "1990s Wong Kar-wai Hong Kong cinema still, step-printed motion blur feel, emerald green fluorescent and ruby neon reflections on rain-soaked glass, tungsten hallway warmth, moody shallow depth of field, 35mm Kodak Vision3 grain, no text, no neon words, no signs with letters, no watermark",
+      "preferred_aspect_modes": ["letterbox_16_9", "rotated_16_9"],
+      "typography_pair": {
+        "display_font": "Playfair Display",
+        "display_weight": "700",
+        "body_font": "Space Grotesk",
+        "body_weight": "500",
+        "animation_style": "fade_rise"
+      },
+      "pacing": {
+        "avg_shot_sec": 2.7,
+        "cut_energy": "dreamy",
+        "hook_window_sec": 2.0,
+        "transition_style": "film_burn"
+      },
+      "branding_affinity": "minimal_watermark",
+      "grain_strength": 0.11,
+      "vignette_strength": 0.48,
+      "metaphor_guidance": "Urban solitude moments: fogged taxi window, steam rising off noodle bowl, two coffee cups one untouched, blurred taillights through rain.",
+      "outro_style": "white_flash_lyrisongs"
+    },
+    {
+      "id": "grainy_35mm_indie_film",
+      "name": "Grainy 35mm Indie Film",
+      "mood_tags": ["bittersweet", "indie", "youth", "freedom", "travel", "healing", "coming_of_age"],
+      "color_palette": {
+        "bg": "#15110E",
+        "primary": "#B45309",
+        "secondary": "#64748B",
+        "text": "#FAF5EE",
+        "accent": "#FBBF24"
+      },
+      "art_direction_prompt": "candid 35mm analog film photograph, warm muted ochre highlights, slightly faded lifted shadows, subtle lens halation, natural Kodak Portra color grading, organic film grain, indie coming-of-age cinema frame, no text, no letters, no watermark",
+      "preferred_aspect_modes": ["full_9_16", "letterbox_16_9"],
+      "typography_pair": {
+        "display_font": "DM Serif Display",
+        "display_weight": "400",
+        "body_font": "Inter",
+        "body_weight": "500",
+        "animation_style": "pop_scale"
+      },
+      "pacing": {
+        "avg_shot_sec": 2.4,
+        "cut_energy": "medium",
+        "hook_window_sec": 1.6,
+        "transition_style": "film_burn"
+      },
+      "branding_affinity": "watermark_plus_credit",
+      "grain_strength": 0.13,
+      "vignette_strength": 0.36,
+      "metaphor_guidance": "Everyday memory snapshots: hand catching breeze out a train window, tangled wired earphones on rumpled bedsheets, polaroid drying in sun.",
+      "outro_style": "white_flash_lyrisongs"
+    },
+    {
+      "id": "stark_bw_noir",
+      "name": "Stark B&W Noir",
+      "mood_tags": ["raw", "regret", "silence", "confession", "classic", "soulful", "pain"],
+      "color_palette": {
+        "bg": "#080808",
+        "primary": "#E5E5E5",
+        "secondary": "#737373",
+        "text": "#FFFFFF",
+        "accent": "#D4D4D4"
+      },
+      "art_direction_prompt": "high-contrast black and white silver gelatin photography, stark chiaroscuro venetian blind shadows, Leica monochrome aesthetic, deep ink blacks and luminous highlights, dramatic fine film grain, timeless cinema still, no text, no letters, no watermark",
+      "preferred_aspect_modes": ["letterbox_16_9", "rotated_16_9"],
+      "typography_pair": {
+        "display_font": "Bodoni Moda",
+        "display_weight": "700",
+        "body_font": "IBM Plex Mono",
+        "body_weight": "400",
+        "animation_style": "type_reveal"
+      },
+      "pacing": {
+        "avg_shot_sec": 2.8,
+        "cut_energy": "measured",
+        "hook_window_sec": 1.9,
+        "transition_style": "hard_cut"
+      },
+      "branding_affinity": "minimal_watermark",
+      "grain_strength": 0.12,
+      "vignette_strength": 0.58,
+      "metaphor_guidance": "Shadow-sculpted restraint: lone chair in shaft of light, raindrops streaking down a dark pane, silhouette disappearing into subway mist.",
+      "outro_style": "white_flash_lyrisongs"
+    },
+    {
+      "id": "warm_golden_hour_nostalgia",
+      "name": "Warm Golden-Hour Nostalgia",
+      "mood_tags": ["warm", "love", "romantic", "nostalgia", "comfort", "sunset", "soft"],
+      "color_palette": {
+        "bg": "#1B120B",
+        "primary": "#D97706",
+        "secondary": "#FDBA74",
+        "text": "#FFFBEB",
+        "accent": "#FDE68A"
+      },
+      "art_direction_prompt": "dreamy golden-hour sunset photography, warm honey amber backlighting, soft floating dust motes, nostalgic Super-8 film glow, shallow bokeh, tender emotional cinema still, gentle lens flare, no text, no letters, no watermark",
+      "preferred_aspect_modes": ["full_9_16", "rotated_16_9"],
+      "typography_pair": {
+        "display_font": "Instrument Serif",
+        "display_weight": "400",
+        "body_font": "Plus Jakarta Sans",
+        "body_weight": "500",
+        "animation_style": "fade_rise"
+      },
+      "pacing": {
+        "avg_shot_sec": 2.5,
+        "cut_energy": "soft",
+        "hook_window_sec": 1.7,
+        "transition_style": "flash_white"
+      },
+      "branding_affinity": "watermark_plus_credit",
+      "grain_strength": 0.09,
+      "vignette_strength": 0.30,
+      "metaphor_guidance": "Tender sunlit intimacy: golden light across linen curtains, two silhouettes sitting on a terrace parapet, warm chai steam catching dusk light.",
+      "outro_style": "white_flash_lyrisongs"
+    },
+    {
+      "id": "minimalist_editorial",
+      "name": "Minimalist Editorial Poster",
+      "mood_tags": ["clean", "modern", "pop", "viral", "confident", "aesthetic", "upbeat", "indie"],
+      "color_palette": {
+        "bg": "#101216",
+        "primary": "#CBD5E1",
+        "secondary": "#38BDF8",
+        "text": "#F8FAFC",
+        "accent": "#E2E8F0"
+      },
+      "art_direction_prompt": "ultra-clean modern minimalist fine-art photography, architectural negative space, soft diffused gallery daylight, subtle slate and cool ivory palette, sculptural shadows, crisp editorial magazine mood, no text, no letters, no watermark",
+      "preferred_aspect_modes": ["full_9_16", "letterbox_16_9"],
+      "typography_pair": {
+        "display_font": "Syne",
+        "display_weight": "700",
+        "body_font": "DM Sans",
+        "body_weight": "500",
+        "animation_style": "pop_scale"
+      },
+      "pacing": {
+        "avg_shot_sec": 2.1,
+        "cut_energy": "punchy",
+        "hook_window_sec": 1.4,
+        "transition_style": "flash_white"
+      },
+      "branding_affinity": "watermark_plus_credit",
+      "grain_strength": 0.04,
+      "vignette_strength": 0.25,
+      "metaphor_guidance": "Clean single-subject clarity: solitary translucent glass prism, wind ripple on calm pool, lone doorway open to pale blue sky.",
+      "outro_style": "white_flash_lyrisongs"
+    },
+    {
+      "id": "midnight_blue_velvet_cinema",
+      "name": "Midnight Blue Velvet Cinema",
+      "mood_tags": ["sad", "midnight", "ocean", "distance", "ambient", "quiet", "dreamy"],
+      "color_palette": {
+        "bg": "#060B18",
+        "primary": "#1D4ED8",
+        "secondary": "#93C5FD",
+        "text": "#EFF6FF",
+        "accent": "#60A5FA"
+      },
+      "art_direction_prompt": "anamorphic midnight blue cinema still, deep Prussian indigo and pale silver moonlight, wet coastal horizon mist, moody solitude, velvet shadows, subtle atmospheric haze, delicate grain, no text, no letters, no watermark",
+      "preferred_aspect_modes": ["rotated_16_9", "letterbox_16_9"],
+      "typography_pair": {
+        "display_font": "Libre Baskerville",
+        "display_weight": "700",
+        "body_font": "Manrope",
+        "body_weight": "500",
+        "animation_style": "fade_rise"
+      },
+      "pacing": {
+        "avg_shot_sec": 2.9,
+        "cut_energy": "slow",
+        "hook_window_sec": 2.0,
+        "transition_style": "flash_accent"
+      },
+      "branding_affinity": "minimal_watermark",
+      "grain_strength": 0.09,
+      "vignette_strength": 0.50,
+      "metaphor_guidance": "Expansive distance: lighthouse beam vanishing in fog, single lit apartment window in a sleeping building, ripples on midnight water.",
+      "outro_style": "white_flash_lyrisongs"
+    },
+    {
+      "id": "monsoon_cyan_flash_analog",
+      "name": "Monsoon Flash Analog",
+      "mood_tags": ["hype", "drive", "punjabi", "rebellious", "energetic", "night", "monsoon", "trending"],
+      "color_palette": {
+        "bg": "#071014",
+        "primary": "#06B6D4",
+        "secondary": "#F43F5E",
+        "text": "#F0FDFA",
+        "accent": "#22D3EE"
+      },
+      "art_direction_prompt": "raw direct-flash 35mm night street photography after monsoon rain, slick wet asphalt reflecting electric cyan and magenta taillights, kinetic motion streak energy, gritty urban aesthetic, high micro-contrast, no text, no signs with words, no watermark",
+      "preferred_aspect_modes": ["full_9_16", "rotated_16_9"],
+      "typography_pair": {
+        "display_font": "Oswald",
+        "display_weight": "700",
+        "body_font": "Space Grotesk",
+        "body_weight": "500",
+        "animation_style": "pop_scale"
+      },
+      "pacing": {
+        "avg_shot_sec": 1.9,
+        "cut_energy": "fast",
+        "hook_window_sec": 1.2,
+        "transition_style": "flash_white"
+      },
+      "branding_affinity": "watermark_plus_credit",
+      "grain_strength": 0.10,
+      "vignette_strength": 0.35,
+      "metaphor_guidance": "Kinetic pulse & release: puddle exploding under sneaker step, rain streaks frozen in car headlight beam, blurred highway overpass lights.",
+      "outro_style": "white_flash_lyrisongs"
+    }
+  ],
+  "reference_patterns": []
+}

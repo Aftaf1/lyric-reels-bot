@@ -4,6 +4,7 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+.cache/
 
 # Secrets & local config
 .env
@@ -11,11 +12,13 @@ venv/
 cookies.txt
 *.cookies
 
-# Generated outputs
+# Generated outputs & temp media
 output/
-*.mp4
+references/.tmp/
 *.m4a
 *.webm
 *.wav
 *.mp3
 *.tmp
+*.mp4
+!references/*.mp4

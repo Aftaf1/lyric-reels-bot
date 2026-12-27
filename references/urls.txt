@@ -1,0 +1,8 @@
+# Optional: paste one viral YouTube Shorts, Instagram Reel, or TikTok URL per line.
+# Lines starting with # are ignored.
+# agents/viral_analyzer.py downloads unanalyzed URLs via yt-dlp, analyzes them
+# with Gemini multimodal video API, saves JSON breakdowns in references/analyzed/,
+# and merges winning patterns into viral_playbook.json.
+#
+# Example:
+# https://www.youtube.com/shorts/XXXXXXXXXXX

@@ -14,6 +14,11 @@ on:
 permissions:
   contents: write
 
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: 'utf-8'
+  LANG: 'C.UTF-8'
+
 jobs:
   render-and-publish:
     runs-on: ubuntu-latest
@@ -22,7 +27,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js (JS runtime for yt-dlp)
+      - name: Set up Node.js (Remotion & yt-dlp JS runtime)
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -33,12 +38,13 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Install FFmpeg & audio/font deps
+      - name: Install FFmpeg, audio/font & Chromium deps for Remotion
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libsndfile1 fonts-dejavu-core
+          sudo apt-get install -y ffmpeg libsndfile1 fonts-dejavu-core libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || \
+            sudo apt-get install -y ffmpeg libsndfile1 fonts-dejavu-core libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
 
-      - name: Install Python dependencies
+      - name: Install Python dependencies (incl. faster-whisper)
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
@@ -48,6 +54,10 @@ jobs:
           node --version
           pip install -U "yt-dlp[default]"
 
+      - name: Install Remotion dependencies
+        working-directory: remotion
+        run: npm install --no-audit --no-fund
+
       - name: Run @lyrisongs multi-agent pipeline
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -56,6 +66,7 @@ jobs:
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          WHISPER_MODEL: 'base'
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || 'false' }}
         run: python main.py
 
@@ -81,6 +92,15 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: output/critic_report.txt
+          archive: false
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload word-level lyric timestamps
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: output/lyrics_timestamps.json
           archive: false
           if-no-files-found: warn
           retention-days: 7

@@ -10,11 +10,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from agents.utils import gemini_generate_json
+from agents.utils import gemini_generate_json, write_utf8_text
 
 
 def _write_caption_file(hook_plan: dict, caption_path: Path) -> None:
-    caption_path.parent.mkdir(parents=True, exist_ok=True)
     hashtags = " ".join(hook_plan.get("hashtags") or [])
     body = (
         f"{hook_plan['caption']}\n"
@@ -22,8 +21,8 @@ def _write_caption_file(hook_plan: dict, caption_path: Path) -> None:
         f"Pinned Comment:\n"
         f"{hook_plan['pinned_comment']}\n"
     )
-    caption_path.write_text(body, encoding="utf-8")
-    print(f"[hook_specialist] Saved caption & pinned comment -> {caption_path}")
+    write_utf8_text(caption_path, body)
+    print(f"[hook_specialist] Saved caption & pinned comment -> {caption_path} (UTF-8)")
 
 
 def run(

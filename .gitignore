@@ -6,6 +6,12 @@ __pycache__/
 venv/
 .cache/
 
+# Node / Remotion
+remotion/node_modules/
+remotion/public/media/
+.remotion/
+remotion/.remotion/
+
 # Secrets & local config
 .env
 .env.*
@@ -22,3 +28,4 @@ references/.tmp/
 *.tmp
 *.mp4
 !references/*.mp4
+!assets/clips/*.mp4

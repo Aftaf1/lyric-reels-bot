@@ -54,6 +54,39 @@ def safe_slug(text: str, max_len: int = 60) -> str:
     return (slug or "item")[:max_len]
 
 
+MOJIBAKE_MARKERS = ("ðŸ", "â€", "â€™", "â€œ", "â€\x9d", "Ã©", "Ã ", "Ã±", "ï¸", "\ufffd")
+
+
+def has_mojibake(text: str) -> bool:
+    if not text:
+        return False
+    return any(m in text for m in MOJIBAKE_MARKERS)
+
+
+def repair_mojibake(text: str) -> str:
+    """Repair classic UTF-8-decoded-as-Latin-1/cp1252 mojibake without hurting valid emojis."""
+    if not text or not any(m in text for m in ("ðŸ", "â€", "Ã©", "Ã ", "Ã±", "ï¸")):
+        return text
+    for enc in ("latin-1", "cp1252"):
+        try:
+            candidate = text.encode(enc).decode("utf-8")
+            if sum(candidate.count(m) for m in MOJIBAKE_MARKERS) < sum(text.count(m) for m in MOJIBAKE_MARKERS):
+                return candidate
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+    return text
+
+
+def read_utf8_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def write_utf8_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cleaned = repair_mojibake(text)
+    path.write_text(cleaned, encoding="utf-8", newline="\n")
+
+
 def load_json(path: Path, default: Any = None) -> Any:
     if not path.exists():
         return default
@@ -62,7 +95,11 @@ def load_json(path: Path, default: Any = None) -> Any:
 
 def save_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(
+        repair_mojibake(json.dumps(payload, indent=2, ensure_ascii=False)) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
 def parse_hex_color(value: str, fallback: tuple[int, int, int] = (230, 230, 230)) -> tuple[int, int, int]:

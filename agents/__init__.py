@@ -6,6 +6,7 @@ __all__ = [
     "metaphor_analyst",
     "hook_specialist",
     "creative_director",
+    "lyric_sync",
     "critic",
     "renderer",
 ]

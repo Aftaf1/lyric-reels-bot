@@ -1,0 +1,300 @@
+"""Agent: Word-Level Lyric Sync (Faster-Whisper).
+
+Transcribes the exact trimmed & mastered audio hook with word-level timestamps
+using `faster-whisper` (CPU, int8) so every on-screen lyric matches the actual
+sung words with zero looping hallucinations or consecutive duplicate phrases.
+
+Writes `output/lyrics_timestamps.json` (UTF-8, ensure_ascii=False).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+from typing import Any
+
+from agents.utils import (
+    gemini_generate_json,
+    normalize_key,
+    repair_mojibake,
+    save_json,
+)
+
+
+def _clean_token(word: str) -> str:
+    txt = repair_mojibake(str(word or "")).strip()
+    return re.sub(r"\s+", " ", txt)
+
+
+def _dedupe_words(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse runaway Whisper vocal-loop repetitions (>2 identical adjacent words)."""
+    out: list[dict[str, Any]] = []
+    run_key = ""
+    run_len = 0
+    for w in words:
+        key = normalize_key(w["word"])
+        if not key:
+            continue
+        if key == run_key:
+            run_len += 1
+            if run_len > 2:
+                out[-1]["end"] = max(float(out[-1]["end"]), float(w["end"]))
+                continue
+        else:
+            run_key = key
+            run_len = 1
+        out.append(dict(w))
+    return out
+
+
+def _group_words_into_phrases(
+    words: list[dict[str, Any]],
+    pause_gap_sec: float = 0.45,
+    max_words: int = 6,
+    max_duration_sec: float = 3.4,
+) -> list[dict[str, Any]]:
+    """Group word timestamps into readable editorial phrases and drop consecutive duplicates."""
+    if not words:
+        return []
+
+    raw_groups: list[list[dict[str, Any]]] = []
+    cur: list[dict[str, Any]] = []
+
+    for w in words:
+        if not cur:
+            cur = [w]
+            continue
+        gap = float(w["start"]) - float(cur[-1]["end"])
+        proj_dur = float(w["end"]) - float(cur[0]["start"])
+        prev_punct = cur[-1]["word"].endswith((".", "!", "?", ",", ";", "—"))
+        if gap >= pause_gap_sec or prev_punct or len(cur) >= max_words or proj_dur > max_duration_sec:
+            raw_groups.append(cur)
+            cur = [w]
+        else:
+            cur.append(w)
+    if cur:
+        raw_groups.append(cur)
+
+    phrases: list[dict[str, Any]] = []
+    prev_norm = ""
+    for grp in raw_groups:
+        text = " ".join(x["word"] for x in grp).strip()
+        text = re.sub(r"\s+([,.!?;:])", r"\1", text)
+        norm = normalize_key(text)
+        if not norm:
+            continue
+        # Remove consecutive duplicate phrases (classic Whisper hallucination/loop)
+        if norm == prev_norm:
+            continue
+        prev_norm = norm
+        start_s = round(max(0.0, float(grp[0]["start"])), 3)
+        end_s = round(max(start_s + 0.35, float(grp[-1]["end"])), 3)
+        phrases.append(
+            {
+                "index": len(phrases) + 1,
+                "start_sec": start_s,
+                "end_sec": end_s,
+                "duration_sec": round(end_s - start_s, 3),
+                "text": text,
+                "words": grp,
+            }
+        )
+    return phrases
+
+
+def _romanize_words_1to1(
+    words: list[dict[str, Any]],
+    detected_lang: str,
+    gemini_api_key: str,
+) -> list[dict[str, Any]]:
+    """Romanize non-English word tokens 1-to-1 while preserving exact Whisper timestamps."""
+    if not gemini_api_key or not words:
+        return words
+    # Skip if tokens are already overwhelmingly Latin/ASCII
+    joined = "".join(w["word"] for w in words)
+    non_ascii = sum(1 for ch in joined if ord(ch) > 127)
+    if non_ascii == 0 and detected_lang.lower() in {"en", "english"}:
+        return words
+    if non_ascii / max(1, len(joined)) < 0.15:
+        return words
+
+    tokens = [w["word"] for w in words]
+    prompt = (
+        f"Transliterate/romanize each token from '{detected_lang}' into natural Latin script (e.g. Hinglish).\n"
+        f"CRITICAL: Return a JSON object with a single key \"words\" containing EXACTLY {len(tokens)} strings in the exact same order.\n"
+        "Do NOT add, skip, merge, split, or hallucinate any words.\n"
+        f"Input tokens ({len(tokens)}): {tokens}\n"
+        'Return ONLY valid JSON: {"words": ["...", "..."]}'
+    )
+    try:
+        data, model = gemini_generate_json(gemini_api_key, prompt)
+        rom = data.get("words")
+        if isinstance(rom, list) and len(rom) == len(words):
+            out = []
+            for orig, rword in zip(words, rom):
+                clean = _clean_token(rword) or orig["word"]
+                out.append({**orig, "word": clean})
+            print(f"[lyric_sync] Romanized {len(out)} word tokens 1-to-1 via {model}.")
+            return out
+        print(f"[lyric_sync] Romanization count mismatch ({len(rom) if isinstance(rom, list) else 'invalid'} vs {len(words)}); keeping Whisper tokens.")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[lyric_sync] Romanization skipped ({exc}); keeping Whisper tokens.")
+    return words
+
+
+def _fallback_from_metaphor_plan(
+    metaphor_plan: dict,
+    duration_sec: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    raw_phrases = metaphor_plan.get("phrases") or []
+    words: list[dict[str, Any]] = []
+    phrases: list[dict[str, Any]] = []
+    prev_norm = ""
+
+    valid_items = []
+    for p in raw_phrases:
+        txt = _clean_token(p.get("lyric", ""))
+        norm = normalize_key(txt)
+        if not norm or norm == prev_norm:
+            continue
+        prev_norm = norm
+        valid_items.append((txt, p))
+
+    if not valid_items:
+        return [], [], "empty_no_whisper"
+
+    seg = duration_sec / len(valid_items)
+    cursor = 0.0
+    for idx, (txt, _p) in enumerate(valid_items):
+        p_start = cursor
+        p_end = duration_sec if idx == len(valid_items) - 1 else cursor + seg
+        cursor = p_end
+        toks = txt.split()
+        w_dur = (p_end - p_start) / max(1, len(toks))
+        p_words: list[dict[str, Any]] = []
+        for wi, tok in enumerate(toks):
+            ws = round(p_start + wi * w_dur, 3)
+            we = round(p_start + (wi + 1) * w_dur, 3)
+            entry = {"word": tok, "start": ws, "end": we, "probability": 0.0}
+            p_words.append(entry)
+            words.append(entry)
+        phrases.append(
+            {
+                "index": idx + 1,
+                "start_sec": round(p_start, 3),
+                "end_sec": round(p_end, 3),
+                "duration_sec": round(p_end - p_start, 3),
+                "text": txt,
+                "words": p_words,
+            }
+        )
+    return words, phrases, "fallback_metaphor_plan"
+
+
+def run(
+    audio_path: Path,
+    duration_sec: float,
+    metaphor_plan: dict,
+    out_json: Path = Path("output/lyrics_timestamps.json"),
+    gemini_api_key: str = "",
+    language_hint: str = "",
+) -> dict[str, Any]:
+    """Transcribe mastered audio hook with Faster-Whisper word-level timestamps."""
+    model_size = os.getenv("WHISPER_MODEL", "base").strip() or "base"
+    script_mode = str(metaphor_plan.get("script_mode") or "romanized").lower()
+
+    words: list[dict[str, Any]] = []
+    phrases: list[dict[str, Any]] = []
+    detected_lang = language_hint or "auto"
+    source = ""
+
+    # Hint language code only when cleanly mapped
+    lang_map = {
+        "hindi": "hi",
+        "hinglish": "hi",
+        "english": "en",
+        "punjabi": "pa",
+        "tamil": "ta",
+        "urdu": "ur",
+        "telugu": "te",
+        "bengali": "bn",
+        "malayalam": "ml",
+        "spanish": "es",
+        "korean": "ko",
+        "japanese": "ja",
+    }
+    whisper_lang = lang_map.get((language_hint or "").strip().lower())
+
+    try:
+        from faster_whisper import WhisperModel
+
+        print(f"[lyric_sync] Loading Faster-Whisper model='{model_size}' (CPU, int8)...")
+        model = WhisperModel(model_size, device="cpu", compute_type="int8")
+
+        print(f"[lyric_sync] Transcribing {audio_path.name} with word-level timestamps...")
+        segments, info = model.transcribe(
+            str(audio_path),
+            language=whisper_lang,
+            task="transcribe",
+            word_timestamps=True,
+            vad_filter=False,
+            beam_size=5,
+            condition_on_previous_text=False,
+            no_speech_threshold=0.6,
+            compression_ratio_threshold=2.2,
+        )
+        detected_lang = getattr(info, "language", None) or detected_lang
+
+        raw_words: list[dict[str, Any]] = []
+        for seg in segments:
+            seg_words = getattr(seg, "words", None) or []
+            for w in seg_words:
+                tok = _clean_token(getattr(w, "word", ""))
+                if not tok:
+                    continue
+                ws = max(0.0, min(duration_sec, float(getattr(w, "start", 0.0))))
+                we = max(ws + 0.06, min(duration_sec, float(getattr(w, "end", ws + 0.15))))
+                raw_words.append(
+                    {
+                        "word": tok,
+                        "start": round(ws, 3),
+                        "end": round(we, 3),
+                        "probability": round(float(getattr(w, "probability", 0.0) or 0.0), 3),
+                    }
+                )
+
+        deduped = _dedupe_words(raw_words)
+        if deduped:
+            if script_mode == "romanized":
+                deduped = _romanize_words_1to1(deduped, detected_lang, gemini_api_key=gemini_api_key)
+            phrases = _group_words_into_phrases(deduped)
+            words = [w for p in phrases for w in p["words"]]
+            source = f"faster-whisper:{model_size}"
+            print(
+                f"[lyric_sync] Whisper synced {len(words)} words across {len(phrases)} phrases "
+                f"(lang={detected_lang}, model={model_size})."
+            )
+        else:
+            print("[lyric_sync] Faster-Whisper returned 0 words; falling back to metaphor_plan phrases.")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[lyric_sync] Faster-Whisper failed ({exc}); falling back to metaphor_plan phrases.")
+
+    if not phrases:
+        words, phrases, source = _fallback_from_metaphor_plan(metaphor_plan, duration_sec)
+
+    payload = {
+        "source": source,
+        "whisper_model": model_size,
+        "detected_language": detected_lang,
+        "script_mode": script_mode,
+        "duration_sec": round(duration_sec, 3),
+        "audio_file": audio_path.name,
+        "word_count": len(words),
+        "phrase_count": len(phrases),
+        "words": words,
+        "phrases": phrases,
+    }
+    save_json(out_json, payload)
+    print(f"[lyric_sync] Saved word timestamps -> {out_json} (UTF-8)")
+    return payload

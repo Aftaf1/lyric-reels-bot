@@ -298,14 +298,115 @@ def run(
     return result
 
 
+def run_post_render_checks(
+    render_result: dict,
+    caption_path: Path,
+    lyrics_json_path: Path,
+    props_path: Path,
+) -> dict:
+    """Honest post-render verification against actual rendered artifacts."""
+    from agents.utils import has_mojibake, load_json, normalize_key, read_utf8_text
+
+    checks: dict[str, dict] = {}
+    failures: list[str] = []
+
+    # 1. No duplicate consecutive lyrics
+    props = load_json(props_path, default={}) or {}
+    phrases = props.get("phrases") or []
+    dup_pairs = []
+    for i in range(1, len(phrases)):
+        prev_txt = normalize_key(str(phrases[i - 1].get("text") or ""))
+        curr_txt = normalize_key(str(phrases[i].get("text") or ""))
+        if prev_txt and prev_txt == curr_txt:
+            dup_pairs.append(phrases[i].get("text"))
+    dup_ok = len(phrases) > 0 and not dup_pairs
+    checks["no_duplicate_consecutive_lyrics"] = {
+        "passed": dup_ok,
+        "detail": f"{len(phrases)} phrase(s), consecutive duplicates={len(dup_pairs)}" + (f" ({dup_pairs})" if dup_pairs else ""),
+    }
+    if not dup_ok:
+        failures.append(f"Duplicate consecutive lyrics detected: {dup_pairs}" if dup_pairs else "No lyric phrases present in rendered props.")
+
+    # 2. UTF-8 clean (no mojibake across caption, timestamps, props)
+    mojibake_hits = []
+    for p in (caption_path, lyrics_json_path, props_path):
+        if p.exists():
+            try:
+                content = read_utf8_text(p)
+                if has_mojibake(content):
+                    mojibake_hits.append(p.name)
+            except UnicodeDecodeError:
+                mojibake_hits.append(f"{p.name}(invalid_utf8)")
+    utf8_ok = not mojibake_hits
+    checks["utf8_clean"] = {
+        "passed": utf8_ok,
+        "detail": "Clean UTF-8 (no mojibake)" if utf8_ok else f"Mojibake/encoding issue in: {mojibake_hits}",
+    }
+    if not utf8_ok:
+        failures.append(f"UTF-8 mojibake detected in {mojibake_hits}.")
+
+    # 3. Smooth transitions present
+    cross_sec = float(props.get("crossDissolveSec") or 0.0)
+    scenes = props.get("scenes") or []
+    tr_ok = cross_sec > 0.0 and len(scenes) >= 2
+    checks["transitions_present"] = {
+        "passed": tr_ok,
+        "detail": f"cross_dissolve={cross_sec:.2f}s across {len(scenes)} scene(s) (no hard cuts/white flashes)",
+    }
+    if not tr_ok:
+        failures.append(f"Expected crossDissolveSec > 0 and >= 2 scenes, got {cross_sec}s / {len(scenes)} scene(s).")
+
+    # 4. Duration matches mastered audio + outro
+    video = (render_result or {}).get("video") or {}
+    actual_dur = float(video.get("duration_sec") or 0.0)
+    expected_dur = float((render_result or {}).get("expected_total_duration_sec") or 0.0)
+    delta = abs(actual_dur - expected_dur)
+    dur_ok = actual_dur > 0.0 and expected_dur > 0.0 and delta <= 0.35
+    checks["duration_matches_audio"] = {
+        "passed": dur_ok,
+        "detail": f"video={actual_dur:.2f}s vs expected={expected_dur:.2f}s (delta={delta:.2f}s)",
+    }
+    if not dur_ok:
+        failures.append(f"Video duration mismatch: actual={actual_dur:.2f}s expected={expected_dur:.2f}s.")
+
+    # 5. Streams & resolution valid
+    streams_ok = (
+        video.get("width") == 1080
+        and video.get("height") == 1920
+        and video.get("video_codec") == "h264"
+        and video.get("audio_codec") == "aac"
+        and int(video.get("size_bytes") or 0) > 50_000
+    )
+    checks["streams_valid"] = {
+        "passed": streams_ok,
+        "detail": f"{video.get('width')}x{video.get('height')} {video.get('video_codec')}/{video.get('audio_codec')} ({int(video.get('size_bytes') or 0)} bytes)",
+    }
+    if not streams_ok:
+        failures.append("Rendered MP4 failed stream/resolution/size check.")
+
+    # 6. Informational transparency on sync source
+    lyrics_meta = load_json(lyrics_json_path, default={}) or {}
+    sync_src = str(lyrics_meta.get("source") or "unknown")
+    checks["word_sync_source"] = {
+        "passed": sync_src.startswith("faster-whisper"),
+        "detail": f"source={sync_src} ({lyrics_meta.get('word_count', 0)} words)",
+        "advisory": True,
+    }
+
+    all_passed = len(failures) == 0
+    print(f"[critic] Post-render checks: passed={all_passed} failures={len(failures)} sync={sync_src}")
+    return {"passed": all_passed, "checks": checks, "failures": failures}
+
+
 def format_critic_report(
     track_info: dict,
     creative_plan: dict,
     critic_history: list[dict],
     dry_run: bool,
     instagram_uploaded: bool,
+    post_render: dict | None = None,
 ) -> str:
-    """Render a clean human-readable Critic review log for output/critic_report.txt."""
+    """Render a clean UTF-8 Critic report separating pre-render plan score from post-render checks."""
     final = critic_history[-1] if critic_history else {}
     dims = final.get("dimension_scores") or {}
     lines = [
@@ -316,28 +417,40 @@ def format_critic_report(
         f"Original Concept: {creative_plan.get('original_concept', '')}",
         f"Aspect Mode: {creative_plan.get('aspect_ratio_mode')} | Audio: {creative_plan.get('audio_mode')} | Branding: {creative_plan.get('branding_mode')}",
         f"Palette: {creative_plan.get('color_palette')}",
-        "",
-        f"Final Score: {final.get('score')}/10",
-        f"Approved: {final.get('approved')}",
         f"DRY_RUN: {dry_run} | Instagram Uploaded: {instagram_uploaded}",
         "",
+        "=== PRE-RENDER PLAN SCORE ===",
+        f"Plan Score: {final.get('score')}/10",
+        f"Plan Approved: {final.get('approved')}",
         "Dimension Scores:",
-        f"  - Metaphor Depth:      {dims.get('metaphor_depth')}/10",
-        f"  - Hook Strength (0-2s):{dims.get('hook_strength')}/10",
-        f"  - Visual Variety/Orig: {dims.get('visual_variety')}/10",
-        f"  - Playbook Alignment:  {dims.get('playbook_alignment')}/10",
-        "",
+        f"  - Metaphor Depth:       {dims.get('metaphor_depth')}/10",
+        f"  - Hook Strength (0-2s): {dims.get('hook_strength')}/10",
+        f"  - Visual Variety/Orig:  {dims.get('visual_variety')}/10",
+        f"  - Playbook Alignment:   {dims.get('playbook_alignment')}/10",
         f"Summary: {final.get('summary', '')}",
     ]
     if final.get("hard_failures"):
-        lines.append("")
-        lines.append("Hard Failures:")
+        lines.append("Pre-Render Hard Failures:")
         for hf in final["hard_failures"]:
             lines.append(f"  - {hf}")
 
     if len(critic_history) > 1:
-        lines.append("")
         lines.append("Retry History:")
         for item in critic_history:
             lines.append(f"  - Attempt {item.get('attempt')}: {item.get('score')}/10 approved={item.get('approved')} ({item.get('source')})")
+
+    lines.append("")
+    lines.append("=== POST-RENDER CHECKS ===")
+    if not post_render:
+        lines.append("Status: PENDING (not rendered yet)")
+    else:
+        lines.append(f"Overall Post-Render Pass: {post_render.get('passed')}")
+        for name, info in (post_render.get("checks") or {}).items():
+            tag = "INFO" if info.get("advisory") and not info.get("passed") else ("PASS" if info.get("passed") else "FAIL")
+            lines.append(f"  [{tag}] {name}: {info.get('detail')}")
+        if post_render.get("failures"):
+            lines.append("Post-Render Failures:")
+            for pf in post_render["failures"]:
+                lines.append(f"  - {pf}")
+
     return "\n".join(lines) + "\n"

@@ -9,10 +9,10 @@ Pipeline:
       -> creative_director (blends master_playbook + render_config + history)
       -> critic (pre-render plan score; up to 2 retry rounds if < 8.0)
       -> renderer.master_audio + lyric_sync (Faster-Whisper word-level sync)
-      -> Render + Vision Critic + Blind Parity + Auto-Tune / Self-Coder retry loop (target >= 9.8)
+      -> Render + Vision Critic + Blind Parity + Auto-Tune / Self-Coder retry loop (target >= 10.0)
       -> comparison_sheet.jpg + data/pipeline_state.json + $GITHUB_STEP_SUMMARY
       -> Hard Instagram Publish Gate (strictly blocked unless pipeline_state.finalized=true,
-         DRY_RUN=false, IG creds set, pre-render approved, AND Vision Critic approved >= 9.8
+         DRY_RUN=false, IG creds set, pre-render approved, AND Vision Critic approved >= 10.0
          with indistinguishable_from_reference=true and zero hard failures)
 """
 
@@ -46,7 +46,7 @@ from agents.utils import env_bool, load_json, save_json, write_utf8_text
 
 MAX_CRITIC_RETRIES = 2
 MAX_VISION_RETRIES = 2
-VISION_TARGET_SCORE = 9.8
+VISION_TARGET_SCORE = 10.0
 PIPELINE_STATE_PATH = Path("data/pipeline_state.json")
 
 
@@ -822,7 +822,7 @@ def main() -> int:
         elif not pipeline_state.get("finalized"):
             gate_status = "NEEDS_REVIEW — Upload Blocked"
             gate_reason = (
-                "data/pipeline_state.json has finalized=false (bootcamp has not yet reached >= 9.8 blind parity)"
+                "data/pipeline_state.json has finalized=false (bootcamp has not yet reached >= 10.0 blind parity)"
             )
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
         elif not vision_gate_ok:

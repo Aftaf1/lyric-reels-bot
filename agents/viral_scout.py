@@ -514,7 +514,7 @@ def _merge_stronger_traits(master_playbook: dict[str, Any], gate_res: dict[str, 
 
     master_playbook["synthesized_traits"] = traits
     master_playbook["default_aspect_ratio_mode"] = "full_9_16"
-    master_playbook["target_score_threshold"] = 9.8
+    master_playbook["target_score_threshold"] = 10.0
 
     scouted = list(master_playbook.get("scouted_references") or [])
     scouted.append(

@@ -57,6 +57,28 @@
       "dry_run": false,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-27T14:18:04.509162+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Tauba Tauba",
+      "artist": "Karan Aujla",
+      "song_key": "tauba tauba::karan aujla",
+      "language": "Punjabi",
+      "archetype_id": "minimalist_editorial",
+      "original_concept": "Original visual essay for 'Tauba Tauba' anchored in From smooth intoxication to high-fashion swagger and magnetic distance, tailored beyond the 'Minimalist Editorial Poster' craft benchmark.",
+      "palette_primary": "#CBD5E1",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "watermark_plus_credit",
+      "critic_score": 8.7,
+      "vision_score": 9.6,
+      "blind_parity": true,
+      "approved": true,
+      "post_render_passed": true,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "FINALIZED — Reference Parity Reached (Upload Error)"
     }
   ]
 }

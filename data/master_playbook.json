@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "synthesized_at_utc": null,
+  "source_count": 0,
+  "default_aspect_ratio_mode": "full_9_16",
+  "target_score_threshold": 8.5,
+  "synthesized_traits": {
+    "framing": "Full-bleed 9:16 (1080x1920) canvas with zero letterboxing or unused black bars; respect vertical safe zones.",
+    "pacing": {
+      "target_avg_cut_sec": 2.4,
+      "cross_dissolve_sec": 0.6,
+      "energy": "dynamic_smooth",
+      "rule": "Keep continuous motion every second via 2.5D Ken Burns zoom/pan or graded video clips, never static slides."
+    },
+    "typography_hierarchy": {
+      "display_style": "Expressive high-contrast editorial serif or script for lyrics.",
+      "secondary_style": "Clean geometric sans-serif for subtle watermark, credit, and micro-hook pill.",
+      "placement": "Center third with generous padding so words never clip or overlap edges.",
+      "rule": "Strict word-level timing synchronized to actual sung vocals; zero duplicate or hallucinated lines."
+    },
+    "active_word_highlight": {
+      "style": "Warm accent glow + subtle spring scale lift (1.07–1.10x) on the active word while upcoming words sit at ~0.44 opacity and sung words settle at ~0.94 opacity."
+    },
+    "color_grading": {
+      "contrast_target": "Rich lifted mid-shadows, soft luminous highlights, cohesive song-tailored accent hue.",
+      "brightness_range": [0.22, 0.56],
+      "saturation_style": "Controlled cinematic saturation avoiding neon clipping."
+    },
+    "film_texture": {
+      "grain_strength": 0.06,
+      "light_leak_opacity": 0.14,
+      "vignette_strength": 0.42
+    },
+    "hook_treatment": {
+      "window_sec": 1.8,
+      "rule": "Start mid-emotion at frame 0 with bright readability, immediate vocal word reveal, and an optional crisp 3–5 word micro-hook pill."
+    },
+    "outro_polish": {
+      "duration_sec": 1.4,
+      "style": "Smooth cross-dissolve into minimalist warm-ivory @lyrisongs end card with expanding accent hairline."
+    }
+  },
+  "recommended_render_defaults": {
+    "aspect_ratio_mode": "full_9_16",
+    "cross_dissolve_sec": 0.6,
+    "grain_strength": 0.06,
+    "vignette_strength": 0.42,
+    "glow_intensity": 0.16,
+    "light_leak_opacity": 0.14,
+    "ken_burns_zoom": 1.13
+  },
+  "technical_stats": {
+    "avg_cut_length_sec": 2.4,
+    "avg_brightness": 0.35,
+    "avg_contrast": 0.22,
+    "letterbox_fraction": 0.0
+  },
+  "references_analyzed": []
+}

@@ -84,22 +84,14 @@ def _choose_fresh_archetype(playbook: dict, track_info: dict, recent_archetypes:
     return max(pool, key=score_arch)
 
 
-def _choose_aspect_mode(archetype: dict, last_aspect: str, recent_aspects: list[str]) -> str:
+def _choose_aspect_mode(archetype: dict, last_aspect: str, recent_aspects: list[str], default_mode: str = "full_9_16") -> str:
     forced = os.getenv("ASPECT_RATIO_MODE", "").strip()
     if forced in VALID_ASPECT_MODES:
         return forced
-
-    preferred = [m for m in (archetype.get("preferred_aspect_modes") or []) if m in VALID_ASPECT_MODES]
-    for mode in preferred:
-        if mode != last_aspect:
-            return mode
-    for mode in VALID_ASPECT_MODES:
-        if mode not in recent_aspects:
-            return mode
-    for mode in VALID_ASPECT_MODES:
-        if mode != last_aspect:
-            return mode
-    return VALID_ASPECT_MODES[0]
+    # Hard policy from master_playbook: default strictly to full_9_16 (zero letterboxing)
+    if default_mode in VALID_ASPECT_MODES:
+        return default_mode
+    return "full_9_16"
 
 
 def _choose_audio_mode(track_info: dict) -> str:
@@ -186,15 +178,21 @@ def run(
     gemini_api_key: str = "",
     critic_feedback: str = "",
     attempt: int = 1,
+    master_playbook: dict | None = None,
+    render_config: dict | None = None,
 ) -> dict:
-    """Invent a fresh, song-specific visual concept and shot list benchmarked against viral_playbook.json."""
+    """Invent a fresh, song-specific visual concept and shot list benchmarked against master_playbook.json."""
     recent_archetypes, last_aspect, recent_aspects, recent_concepts = _recent_history_constraints(history)
     archetypes = playbook.get("archetypes") or []
     phrases = metaphor_plan.get("phrases") or []
     benchmark_mechanics = playbook.get("benchmark_mechanics") or []
+    mpb = master_playbook or {}
+    rcfg = render_config or {}
+    synth_traits = mpb.get("synthesized_traits") or {}
+    default_aspect = str(rcfg.get("aspect_ratio_mode") or mpb.get("default_aspect_ratio_mode") or "full_9_16")
 
     chosen_arch = _choose_fresh_archetype(playbook, track_info, recent_archetypes)
-    chosen_aspect = _choose_aspect_mode(chosen_arch, last_aspect, recent_aspects)
+    chosen_aspect = _choose_aspect_mode(chosen_arch, last_aspect, recent_aspects, default_mode=default_aspect)
     chosen_audio = _choose_audio_mode(track_info)
     chosen_branding = _choose_branding_mode(chosen_arch, chosen_audio, track_info)
     chosen_palette = dict(chosen_arch["color_palette"])
@@ -234,11 +232,12 @@ def run(
             f"Track: '{track_info.get('title')}' by {track_info.get('artist')} (mood: {track_info.get('mood_hint')}, energy: {track_info.get('energy_level')}, language: {track_info.get('language')}).\n"
             f"Phrases count: {len(phrases)}. Arc: {metaphor_plan.get('emotional_arc')}.\n"
             f"Quality benchmark mechanics: {benchmark_mechanics}\n"
+            f"Synthesized multi-reference traits (blend the BEST craft traits across ALL references, never clone one video): {synth_traits}\n"
             f"Recent reference summaries (DO NOT COPY scenes/looks): {ref_summaries}\n"
             f"Available quality benchmark IDs: {arch_summary}\n"
             f"DO NOT pick these recent benchmark IDs (strictly avoid last 1): {recent_archetypes}\n"
             f"DO NOT repeat these recent Reel concepts: {recent_concepts}\n"
-            f"Avoid repeating previous aspect_ratio_mode: '{last_aspect}'.\n"
+            f"aspect_ratio_mode MUST be '{default_aspect}' (default full_9_16, zero letterboxing/black bars).\n"
             f"Valid aspect_ratio_mode values: {VALID_ASPECT_MODES}\n"
             f"Valid camera_perspectives: {CAMERA_PERSPECTIVES}\n"
             f"{feedback_block}"
@@ -248,7 +247,7 @@ def run(
             '  "original_concept": "1-2 sentences describing a completely original, song-specific visual concept",\n'
             '  "custom_art_style_prompt": "fresh bespoke lighting/texture/medium prompt tailored to these lyrics, no text, no letters, no watermark",\n'
             '  "custom_color_palette": {"bg": "#RRGGBB", "primary": "#RRGGBB", "secondary": "#RRGGBB", "text": "#RRGGBB", "accent": "#RRGGBB"},\n'
-            '  "aspect_ratio_mode": "full_9_16 | letterbox_16_9 | rotated_16_9",\n'
+            f'  "aspect_ratio_mode": "{default_aspect}",\n'
             '  "audio_mode": "slowed_reverb | original | sped_up",\n'
             '  "branding_mode": "minimal_watermark | watermark_plus_credit",\n'
             '  "camera_sequence": ["extreme_close_up", "wide_silhouette", "pov", "overhead", "reflection_frame"],\n'
@@ -279,9 +278,11 @@ def run(
                     if _is_valid_hex(cand_pal.get(key)):
                         chosen_palette[key] = cand_pal[key].strip().upper()
 
-            cand_aspect = str(data.get("aspect_ratio_mode") or "")
-            if cand_aspect in VALID_ASPECT_MODES and cand_aspect != last_aspect:
-                chosen_aspect = cand_aspect
+            forced_aspect = os.getenv("ASPECT_RATIO_MODE", "").strip()
+            if forced_aspect in VALID_ASPECT_MODES:
+                chosen_aspect = forced_aspect
+            else:
+                chosen_aspect = default_aspect if default_aspect in VALID_ASPECT_MODES else "full_9_16"
             cand_audio = str(data.get("audio_mode") or "")
             if cand_audio in {"slowed_reverb", "original", "sped_up"}:
                 chosen_audio = cand_audio
@@ -308,6 +309,23 @@ def run(
     if metaphor_plan.get("script_mode") == "native" and metaphor_plan.get("script_font_hint"):
         font_pair["native_script_font"] = metaphor_plan["script_font_hint"]
 
+    rec_defaults = mpb.get("recommended_render_defaults") or {}
+    grain_val = rcfg.get("grain_strength")
+    if grain_val is None:
+        grain_val = rec_defaults.get("grain_strength")
+    if grain_val is None:
+        grain_val = chosen_arch.get("grain_strength", 0.06)
+
+    vig_val = rcfg.get("vignette_strength")
+    if vig_val is None:
+        vig_val = rec_defaults.get("vignette_strength")
+    if vig_val is None:
+        vig_val = chosen_arch.get("vignette_strength", 0.42)
+
+    outro_val = rcfg.get("outro_duration_sec")
+    if outro_val is None:
+        outro_val = 1.4
+
     plan: dict[str, Any] = {
         "archetype_id": chosen_arch["id"],
         "archetype_name": chosen_arch["name"],
@@ -322,10 +340,12 @@ def run(
         "audio_mode": chosen_audio,
         "branding_mode": chosen_branding,
         "brand_handle": str(playbook.get("brand_handle") or "lyrisongs"),
-        "grain_strength": float(chosen_arch.get("grain_strength") or 0.09),
-        "vignette_strength": float(chosen_arch.get("vignette_strength") or 0.42),
-        "outro_duration_sec": 1.2,
+        "grain_strength": float(grain_val),
+        "vignette_strength": float(vig_val),
+        "outro_duration_sec": float(outro_val),
         "outro_style": str(chosen_arch.get("outro_style") or "white_flash_lyrisongs"),
+        "synthesized_traits": synth_traits,
+        "master_playbook_source_count": int(mpb.get("source_count") or 0),
         "rationale": rationale,
         "shots": shots,
         "source": source,

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "aspect_ratio_mode": "full_9_16",
+  "cross_dissolve_sec": 0.6,
+  "grain_strength": 0.06,
+  "vignette_strength": 0.42,
+  "glow_intensity": 0.16,
+  "light_leak_opacity": 0.14,
+  "scrim_opacity": 0.36,
+  "font_size_scale": 1.0,
+  "word_gap_em": 0.36,
+  "active_word_scale": 1.08,
+  "ken_burns_zoom": 1.13,
+  "particle_count": 18,
+  "outro_duration_sec": 1.4,
+  "phrase_max_words": 6,
+  "hook_micro_duration_sec": 1.8
+}

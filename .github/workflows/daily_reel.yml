@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 env:
   PYTHONUTF8: '1'
@@ -44,7 +45,7 @@ jobs:
           sudo apt-get install -y ffmpeg libsndfile1 fonts-dejavu-core libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || \
             sudo apt-get install -y ffmpeg libsndfile1 fonts-dejavu-core libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
 
-      - name: Install Python dependencies (incl. faster-whisper)
+      - name: Install Python dependencies (incl. faster-whisper & gdown)
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
@@ -58,12 +59,13 @@ jobs:
         working-directory: remotion
         run: npm install --no-audit --no-fund
 
-      - name: Run @lyrisongs multi-agent pipeline
+      - name: Run @lyrisongs self-coding multi-agent pipeline
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
+          REF_DRIVE_FOLDER_URL: ${{ vars.REF_DRIVE_FOLDER_URL || secrets.REF_DRIVE_FOLDER_URL }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           WHISPER_MODEL: 'base'
@@ -76,6 +78,15 @@ jobs:
           path: output/reel.mp4
           archive: false
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload benchmark comparison sheet
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: output/comparison_sheet.jpg
+          archive: false
+          if-no-files-found: warn
           retention-days: 7
 
       - name: Upload Reel caption
@@ -105,17 +116,71 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Persist bot memory (analyzed refs, playbook & history)
+      - name: Upload self-improvement log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: output/self_improve.json
+          archive: false
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Persist bot memory (analyzed refs, master playbook & history)
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- references/analyzed/ viral_playbook.json history.json
+          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: persist bot memory (refs, playbook, history) [skip ci]"
             git pull --rebase --autostash origin main || true
             git push origin HEAD:main || true
           else
             echo "No bot memory changes to commit."
+          fi
+
+      - name: Propose winning self-improvements on self-improve branch/PR
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f output/self_improve.json ]; then
+            echo "No self_improve.json found."
+            exit 0
+          fi
+          IMPROVED=$(python -c "import json; d=json.load(open('output/self_improve.json', encoding='utf-8')); print('true' if d.get('improved') else 'false')")
+          if [ "$IMPROVED" != "true" ]; then
+            echo "No winning config/code improvements to propose."
+            exit 0
+          fi
+          FILES=$(python -c "import json; d=json.load(open('output/self_improve.json', encoding='utf-8')); fs=(['data/render_config.json'] if d.get('config_changed') else []) + list(d.get('code_files_changed') or []); print('\n'.join(dict.fromkeys(fs)))")
+          if [ -z "$FILES" ]; then
+            echo "No files listed in self_improve.json."
+            exit 0
+          fi
+          BEFORE=$(python -c "import json; d=json.load(open('output/self_improve.json', encoding='utf-8')); print(d.get('before_score'))")
+          AFTER=$(python -c "import json; d=json.load(open('output/self_improve.json', encoding='utf-8')); print(d.get('after_score'))")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B self-improve
+          while IFS= read -r f; do
+            [ -n "$f" ] && [ -e "$f" ] && git add -- "$f"
+          done <<< "$FILES"
+          if git diff --cached --quiet; then
+            echo "No staged self-improvement diffs."
+            exit 0
+          fi
+          git commit -m "chore(self-improve): improve Vision score ${BEFORE} -> ${AFTER} [skip ci]"
+          git push --force-with-lease origin self-improve
+          OPEN_PR=$(gh pr list --head self-improve --state open --json number -q '.[0].number' || true)
+          if [ -z "$OPEN_PR" ]; then
+            gh pr create \
+              --base main \
+              --head self-improve \
+              --title "chore(self-improve): winning Vision Critic tuning (${BEFORE} -> ${AFTER})" \
+              --body "Automated self-improvement proposal from the @lyrisongs Vision Critic retry loop. Review \`output/comparison_sheet.jpg\` and \`output/self_improve.json\` from the workflow run artifacts before merging."
+          else
+            echo "Updated existing self-improve PR #${OPEN_PR}."
           fi

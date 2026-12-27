@@ -192,6 +192,28 @@ def _fallback_from_metaphor_plan(
     return words, phrases, "fallback_metaphor_plan"
 
 
+HALLUCINATION_PHRASES = (
+    "thanks for watching",
+    "thank you for watching",
+    "please subscribe",
+    "subscribe to",
+    "like and subscribe",
+    "subtitles by",
+    "amara.org",
+    "mbc news",
+    "www.",
+    "http://",
+    "https://",
+)
+
+
+def _is_hallucination(text: str) -> bool:
+    low = (text or "").strip().lower()
+    if not low or not re.search(r"[\w\u0900-\u0DFF]", low):
+        return True
+    return any(h in low for h in HALLUCINATION_PHRASES)
+
+
 def run(
     audio_path: Path,
     duration_sec: float,
@@ -199,17 +221,18 @@ def run(
     out_json: Path = Path("output/lyrics_timestamps.json"),
     gemini_api_key: str = "",
     language_hint: str = "",
+    phrase_max_words: int = 6,
 ) -> dict[str, Any]:
     """Transcribe mastered audio hook with Faster-Whisper word-level timestamps."""
     model_size = os.getenv("WHISPER_MODEL", "base").strip() or "base"
     script_mode = str(metaphor_plan.get("script_mode") or "romanized").lower()
+    max_words = max(3, min(10, int(phrase_max_words or 6)))
 
     words: list[dict[str, Any]] = []
     phrases: list[dict[str, Any]] = []
     detected_lang = language_hint or "auto"
     source = ""
 
-    # Hint language code only when cleanly mapped
     lang_map = {
         "hindi": "hi",
         "hinglish": "hi",
@@ -248,10 +271,18 @@ def run(
 
         raw_words: list[dict[str, Any]] = []
         for seg in segments:
+            seg_text = str(getattr(seg, "text", "") or "")
+            if _is_hallucination(seg_text):
+                continue
+            if float(getattr(seg, "no_speech_prob", 0.0) or 0.0) > 0.78:
+                continue
             seg_words = getattr(seg, "words", None) or []
             for w in seg_words:
                 tok = _clean_token(getattr(w, "word", ""))
-                if not tok:
+                if not tok or _is_hallucination(tok):
+                    continue
+                prob = float(getattr(w, "probability", 0.5) or 0.0)
+                if prob < 0.08:
                     continue
                 ws = max(0.0, min(duration_sec, float(getattr(w, "start", 0.0))))
                 we = max(ws + 0.06, min(duration_sec, float(getattr(w, "end", ws + 0.15))))
@@ -260,7 +291,7 @@ def run(
                         "word": tok,
                         "start": round(ws, 3),
                         "end": round(we, 3),
-                        "probability": round(float(getattr(w, "probability", 0.0) or 0.0), 3),
+                        "probability": round(prob, 3),
                     }
                 )
 
@@ -268,7 +299,7 @@ def run(
         if deduped:
             if script_mode == "romanized":
                 deduped = _romanize_words_1to1(deduped, detected_lang, gemini_api_key=gemini_api_key)
-            phrases = _group_words_into_phrases(deduped)
+            phrases = _group_words_into_phrases(deduped, max_words=max_words)
             words = [w for p in phrases for w in p["words"]]
             source = f"faster-whisper:{model_size}"
             print(
@@ -276,7 +307,7 @@ def run(
                 f"(lang={detected_lang}, model={model_size})."
             )
         else:
-            print("[lyric_sync] Faster-Whisper returned 0 words; falling back to metaphor_plan phrases.")
+            print("[lyric_sync] Faster-Whisper returned 0 valid lyric words; falling back to metaphor_plan phrases.")
     except Exception as exc:  # noqa: BLE001
         print(f"[lyric_sync] Faster-Whisper failed ({exc}); falling back to metaphor_plan phrases.")
 

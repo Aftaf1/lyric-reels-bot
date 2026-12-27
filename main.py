@@ -1,26 +1,29 @@
-"""Multi-agent orchestrator for @lyrisongs motion-design lyric Reels.
+"""Self-coding, multi-reference @lyrisongs lyric Reels orchestrator.
 
 Pipeline:
-    viral_analyzer
+    reference_synthesizer (assets/references/ + optional REF_DRIVE_FOLDER_URL -> data/master_playbook.json)
+      -> viral_analyzer (optional URL/video breakdown into references/analyzed/)
       -> trend_scout (strict real audio; zero synthetic fallback)
       -> metaphor_analyst
       -> hook_specialist (writes output/caption.txt, UTF-8)
-      -> creative_director
-      -> critic (pre-render plan score; up to 2 retry rounds if < 8)
-      -> renderer.master_audio (slowed+reverb / original / sped_up + loudnorm)
-      -> lyric_sync (Faster-Whisper word-level timestamps -> output/lyrics_timestamps.json)
-      -> renderer (Remotion 9:16 composition + drop-in clips or FLUX art -> output/reel.mp4)
-      -> critic.run_post_render_checks (honest post-render verification -> output/critic_report.txt)
-      -> optional Instagram Reels upload (ONLY when DRY_RUN=false, IG creds set, plan approved, & post-render checks pass)
+      -> creative_director (blends master_playbook + render_config + history)
+      -> critic (pre-render plan score; up to 2 retry rounds if < 8.0)
+      -> renderer.master_audio + lyric_sync (Faster-Whisper word-level sync)
+      -> Render + Vision Critic + Auto-Tune / Self-Coder retry loop (max 3 render attempts, target >= 8.5)
+      -> comparison_sheet.jpg + $GITHUB_STEP_SUMMARY
+      -> Hard Instagram Publish Gate (strictly blocked unless DRY_RUN=false, IG creds set,
+         pre-render approved, AND Vision Critic approved >= 8.5 with zero hard failures)
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import importlib
 import os
 from pathlib import Path
 import shutil
 import time
+from typing import Any
 
 from dotenv import load_dotenv
 import requests
@@ -31,13 +34,17 @@ from agents import (
     hook_specialist,
     lyric_sync,
     metaphor_analyst,
+    reference_synthesizer,
     renderer,
+    self_coder,
     trend_scout,
     viral_analyzer,
 )
 from agents.utils import env_bool, load_json, save_json, write_utf8_text
 
 MAX_CRITIC_RETRIES = 2
+MAX_VISION_RETRIES = 2
+VISION_TARGET_SCORE = 8.5
 
 
 def upload_to_instagram_reel(
@@ -130,13 +137,106 @@ def upload_to_instagram_reel(
     return {"creation_id": creation_id, "media_id": published.get("id")}
 
 
+def _is_better_vision(cand: dict[str, Any], best: dict[str, Any]) -> bool:
+    cand_ok = bool(cand.get("approved"))
+    best_ok = bool(best.get("approved"))
+    if cand_ok != best_ok:
+        return cand_ok
+    cand_score = float(cand.get("score") or 0.0)
+    best_score = float(best.get("score") or 0.0)
+    if cand_score != best_score:
+        return cand_score > best_score
+    return len(cand.get("hard_failures") or []) < len(best.get("hard_failures") or [])
+
+
+def _apply_aspect_sync(creative_plan: dict[str, Any], render_config: dict[str, Any]) -> None:
+    cfg_aspect = str(render_config.get("aspect_ratio_mode") or "full_9_16")
+    if cfg_aspect in {"full_9_16", "letterbox_16_9", "rotated_16_9"}:
+        creative_plan["aspect_ratio_mode"] = cfg_aspect
+        creative_plan["show_rotate_icon"] = cfg_aspect == "rotated_16_9"
+        creative_plan["rotate_icon_sec"] = 1.0 if cfg_aspect == "rotated_16_9" else 0.0
+
+
+def _write_github_step_summary(
+    *,
+    track_info: dict[str, Any],
+    master_playbook: dict[str, Any],
+    plan_score: Any,
+    vision_history: list[dict[str, Any]],
+    best_vision: dict[str, Any],
+    self_code_log: list[str],
+    gate_status: str,
+    gate_reason: str,
+    dry_run: bool,
+    ig_uploaded: bool,
+) -> None:
+    summary_file = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_file:
+        return
+
+    first_score = vision_history[0].get("score") if vision_history else "n/a"
+    final_score = best_vision.get("score", "n/a")
+    traits = master_playbook.get("synthesized_traits") or {}
+    pacing = traits.get("pacing") or {}
+    typo = traits.get("typography_hierarchy") or {}
+    texture = traits.get("film_texture") or {}
+
+    lines = [
+        f"## @lyrisongs Daily Reel — {gate_status}",
+        "",
+        f"- **Track:** {track_info.get('title')} — {track_info.get('artist')} ({track_info.get('language')})",
+        f"- **Publish Gate:** `{gate_status}` ({gate_reason})",
+        f"- **DRY_RUN:** `{dry_run}` | **Instagram Uploaded:** `{ig_uploaded}`",
+        f"- **Pre-Render Plan Score:** `{plan_score}/10` (threshold `>= 8.0`)",
+        f"- **Vision Critic Score (Before → Best):** `{first_score}/10` → **`{final_score}/10`** (threshold `>= {VISION_TARGET_SCORE}`)",
+        f"- **Reference Videos Synthesized:** `{master_playbook.get('source_count', 0)}` (`{master_playbook.get('synthesis_source', 'baseline')}`)",
+        "",
+        "### Synthesized Traits Used (`data/master_playbook.json`)",
+        f"- **Framing:** {traits.get('framing', 'full_9_16')}",
+        f"- **Pacing:** target cut `{pacing.get('target_avg_cut_sec', 'n/a')}s`, cross-dissolve `{pacing.get('cross_dissolve_sec', 'n/a')}s`",
+        f"- **Typography:** {typo.get('display_style', 'n/a')} / {typo.get('secondary_style', 'n/a')}",
+        f"- **Film Texture:** grain `{texture.get('grain_strength', 'n/a')}`, light-leak `{texture.get('light_leak_opacity', 'n/a')}`, vignette `{texture.get('vignette_strength', 'n/a')}`",
+        "",
+        "### Render & Vision Retry History",
+        "| Attempt | Score | Approved | Source | Hard Failures |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for vh in vision_history:
+        hf_count = len(vh.get("hard_failures") or [])
+        lines.append(
+            f"| {vh.get('attempt')} | {vh.get('score')}/10 | `{vh.get('approved')}` | `{vh.get('source')}` | {hf_count} |"
+        )
+
+    if best_vision.get("failures"):
+        lines.append("")
+        lines.append("### Blocking Failures")
+        for f in best_vision["failures"]:
+            lines.append(f"- {f}")
+
+    if self_code_log:
+        lines.append("")
+        lines.append("### Auto-Tune & Self-Coding Log")
+        for entry in self_code_log:
+            lines.append(f"- {entry}")
+
+    lines.append("")
+    lines.append("_Review artifacts attached: `reel.mp4`, `comparison_sheet.jpg`, `caption.txt`, `critic_report.txt`, `lyrics_timestamps.json`._")
+    lines.append("")
+
+    with Path(summary_file).open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines))
+
+
 def main() -> int:
+    global lyric_sync, renderer  # allow safe importlib.reload after self_coder edits
     load_dotenv()
+    repo_root = Path(__file__).resolve().parent
 
     cf_account_id = os.getenv("CF_ACCOUNT_ID", "").strip()
     cf_api_token = os.getenv("CF_API_TOKEN", "").strip()
     gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
     yt_cookies = os.getenv("YT_COOKIES", "")
+    ref_drive_folder_url = os.getenv("REF_DRIVE_FOLDER_URL", "").strip()
     dry_run = env_bool("DRY_RUN", default=True)
     ig_user_id = os.getenv("IG_USER_ID", "").strip()
     ig_access_token = os.getenv("IG_ACCESS_TOKEN", "").strip()
@@ -145,6 +245,9 @@ def main() -> int:
     skip_history_update = env_bool("SKIP_HISTORY_UPDATE", default=False)
 
     references_dir = Path("references")
+    asset_refs_dir = Path("assets/references")
+    master_playbook_path = Path("data/master_playbook.json")
+    render_config_path = Path("data/render_config.json")
     playbook_path = Path("viral_playbook.json")
     history_path = Path("history.json")
     output_dir = Path("output")
@@ -155,21 +258,36 @@ def main() -> int:
     lyrics_json_path = output_dir / "lyrics_timestamps.json"
     props_path = output_dir / "remotion_props.json"
     plan_path = output_dir / "plan.json"
+    comparison_sheet_path = output_dir / "comparison_sheet.jpg"
+    self_improve_path = output_dir / "self_improve.json"
 
     output_dir.mkdir(parents=True, exist_ok=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
     print(
-        f"[main] @lyrisongs Remotion pipeline starting | dry_run={dry_run} "
+        f"[main] @lyrisongs Self-Coding pipeline starting | dry_run={dry_run} "
         f"gemini={'set' if gemini_api_key else 'unset'} "
         f"cloudflare={'set' if (cf_account_id and cf_api_token) else 'unset'} "
         f"yt_cookies={'set' if yt_cookies.strip() else 'unset'} "
+        f"ref_drive={'set' if ref_drive_folder_url else 'unset'} "
         f"ig_creds={'set' if (ig_user_id and ig_access_token) else 'unset'}"
     )
 
     try:
-        # 1. Viral Reference Analyzer
-        print("\n=== Step 1/8: viral_analyzer ===")
+        # 1a. Multi-Reference Ingestion & Master Playbook Synthesis
+        print("\n=== Step 1/8: reference_synthesizer + viral_analyzer ===")
+        synth_result = reference_synthesizer.run(
+            references_dir=asset_refs_dir,
+            playbook_out_path=master_playbook_path,
+            cache_dir=Path(".cache/ref_frames"),
+            drive_cache_dir=Path(".cache/drive_refs"),
+            drive_folder_url=ref_drive_folder_url,
+            gemini_api_key=gemini_api_key,
+        )
+        master_playbook = synth_result.get("master_playbook") or load_json(master_playbook_path, default={}) or {}
+        reference_keyframes: list[str] = list(synth_result.get("reference_keyframes") or [])
+
+        # 1b. Optional individual reference URL/video analyzer
         analyzer_result = viral_analyzer.run(
             references_dir=references_dir,
             playbook_path=playbook_path,
@@ -177,8 +295,10 @@ def main() -> int:
             yt_cookies=yt_cookies,
         )
 
-        playbook = load_json(playbook_path, default={})
-        history = load_json(history_path, default={"version": 1, "reels": []})
+        playbook = load_json(playbook_path, default={}) or {}
+        history = load_json(history_path, default={"version": 1, "reels": []}) or {"version": 1, "reels": []}
+        initial_render_config = dict(load_json(render_config_path, default={}) or {})
+        render_config = dict(initial_render_config)
 
         # 2. Trend Scout (strict real audio; NEVER synthetic)
         print("\n=== Step 2/8: trend_scout ===")
@@ -197,9 +317,9 @@ def main() -> int:
         critic_history: list[dict] = []
         feedback_map = {"metaphor_analyst": "", "hook_specialist": "", "creative_director": ""}
 
-        max_attempts = 1 + MAX_CRITIC_RETRIES
-        for attempt in range(1, max_attempts + 1):
-            print(f"\n=== Creative Round {attempt}/{max_attempts} ===")
+        max_plan_attempts = 1 + MAX_CRITIC_RETRIES
+        for attempt in range(1, max_plan_attempts + 1):
+            print(f"\n=== Creative Round {attempt}/{max_plan_attempts} ===")
 
             print("--- Step 3/8: metaphor_analyst ---")
             metaphor_plan = metaphor_analyst.run(
@@ -230,6 +350,8 @@ def main() -> int:
                 gemini_api_key=gemini_api_key,
                 critic_feedback=feedback_map.get("creative_director", ""),
                 attempt=attempt,
+                master_playbook=master_playbook,
+                render_config=render_config,
             )
 
             print("--- Step 6/8: critic (pre-render plan) ---")
@@ -246,28 +368,28 @@ def main() -> int:
             critic_history.append(critic_result)
 
             if critic_result["approved"]:
-                print(f"[main] Critic APPROVED plan on attempt {attempt} (score={critic_result['score']}/10).")
+                print(f"[main] Pre-render Critic APPROVED plan on attempt {attempt} (score={critic_result['score']}/10).")
                 break
 
-            if attempt < max_attempts:
+            if attempt < max_plan_attempts:
                 feedback_map = critic_result.get("feedback") or feedback_map
                 print(
-                    f"[main] Critic requested revision (score={critic_result['score']}/10 < 8). "
+                    f"[main] Pre-render Critic requested revision (score={critic_result['score']}/10 < 8). "
                     f"Retrying ({attempt}/{MAX_CRITIC_RETRIES})..."
                 )
             else:
                 print(
-                    f"[main] Max critic retries reached. Final plan score={critic_result['score']}/10 "
-                    f"(approved=False). Rendering artifact only; Instagram upload will be blocked."
+                    f"[main] Max plan retries reached. Final plan score={critic_result['score']}/10 "
+                    f"(approved=False). Instagram upload will be blocked."
                 )
 
-        # Save initial pre-render report (in case downstream step exits early)
+        # Save initial pre-render report defensively
         write_utf8_text(
             critic_report_path,
             critic.format_critic_report(track_info, creative_plan, critic_history, dry_run=dry_run, instagram_uploaded=False),
         )
 
-        # 7. Master audio first, then Faster-Whisper word-level sync on exact playback WAV
+        # 7. Master audio + Faster-Whisper word-level lyric sync
         print("\n=== Step 7/8: audio mastering + lyric_sync (Faster-Whisper) ===")
         mastered_wav = tmp_dir / "hook_mastered.wav"
         hook_dur = renderer.master_audio(
@@ -275,58 +397,280 @@ def main() -> int:
             audio_mode=creative_plan.get("audio_mode", "original"),
             out_wav=mastered_wav,
         )
+        attempt_lyrics_path = tmp_dir / "lyrics_attempt_1.json"
         lyrics_data = lyric_sync.run(
             audio_path=mastered_wav,
             duration_sec=hook_dur,
             metaphor_plan=metaphor_plan,
-            out_json=lyrics_json_path,
+            out_json=attempt_lyrics_path,
             gemini_api_key=gemini_api_key,
             language_hint=str(track_info.get("language") or ""),
+            phrase_max_words=int(render_config.get("phrase_max_words") or 6),
         )
 
-        # 8. Remotion motion-design renderer
-        print("\n=== Step 8/8: renderer (Remotion) ===")
-        render_result = renderer.run(
-            track_info=track_info,
-            metaphor_plan=metaphor_plan,
-            hook_plan=hook_plan,
-            creative_plan=creative_plan,
-            output_path=output_video,
-            cf_account_id=cf_account_id,
-            cf_api_token=cf_api_token,
-            tmp_dir=tmp_dir,
-            mastered_audio_path=mastered_wav,
-            lyrics_data=lyrics_data,
-            props_out_path=props_path,
+        # 8. Remotion Render + Vision Critic + Auto-Tune / Self-Coding Retry Loop
+        max_render_attempts = 1 + MAX_VISION_RETRIES
+        vision_history: list[dict[str, Any]] = []
+        self_code_log: list[str] = []
+        winning_code_files: list[str] = []
+        best: dict[str, Any] = {}
+
+        pending_code_snapshot: dict[str, str] = {}
+        pending_config_snapshot: dict[str, Any] = dict(render_config)
+        pending_touched_files: list[str] = []
+        pending_config_changed = False
+
+        for r_attempt in range(1, max_render_attempts + 1):
+            print(f"\n=== Step 8/8: Render & Vision Critic Attempt {r_attempt}/{max_render_attempts} ===")
+            cand_video = tmp_dir / f"reel_attempt_{r_attempt}.mp4"
+            cand_props = tmp_dir / f"remotion_props_{r_attempt}.json"
+            cand_frames_dir = tmp_dir / f"reel_frames_{r_attempt}"
+            cand_lyrics_path = attempt_lyrics_path
+
+            try:
+                render_result = renderer.run(
+                    track_info=track_info,
+                    metaphor_plan=metaphor_plan,
+                    hook_plan=hook_plan,
+                    creative_plan=creative_plan,
+                    output_path=cand_video,
+                    cf_account_id=cf_account_id,
+                    cf_api_token=cf_api_token,
+                    tmp_dir=tmp_dir,
+                    mastered_audio_path=mastered_wav,
+                    lyrics_data=lyrics_data,
+                    props_out_path=cand_props,
+                    render_config=render_config,
+                    reuse_existing_media=(r_attempt > 1),
+                )
+
+                vision_result = critic.run_vision_critic(
+                    video_path=cand_video,
+                    render_result=render_result,
+                    caption_path=caption_path,
+                    lyrics_json_path=cand_lyrics_path,
+                    props_path=cand_props,
+                    master_playbook=master_playbook,
+                    render_config=render_config,
+                    reference_keyframes=reference_keyframes,
+                    out_frames_dir=cand_frames_dir,
+                    gemini_api_key=gemini_api_key,
+                    attempt=r_attempt,
+                    target_score=VISION_TARGET_SCORE,
+                )
+            except Exception as exc:  # noqa: BLE001
+                if r_attempt == 1 or not best:
+                    raise
+                err_msg = f"Attempt {r_attempt} crashed ({exc}) — rolling back candidate edits and keeping best attempt {best['attempt']}."
+                print(f"[main] {err_msg}")
+                self_code_log.append(err_msg)
+                if pending_code_snapshot:
+                    rolled = self_coder.rollback(repo_root, pending_code_snapshot)
+                    if "agents/lyric_sync.py" in rolled:
+                        lyric_sync = importlib.reload(lyric_sync)
+                    if "agents/renderer.py" in rolled:
+                        renderer = importlib.reload(renderer)
+                render_config = dict(pending_config_snapshot)
+                save_json(render_config_path, render_config)
+                creative_plan = dict(best["creative_plan"])
+                lyrics_data = dict(best["lyrics_data"])
+                attempt_lyrics_path = best["lyrics_path"]
+                pending_code_snapshot = {}
+                pending_touched_files = []
+                pending_config_changed = False
+                break
+            vision_history.append(vision_result)
+
+            candidate = {
+                "attempt": r_attempt,
+                "render_result": render_result,
+                "vision": vision_result,
+                "video_path": cand_video,
+                "props_path": cand_props,
+                "lyrics_path": cand_lyrics_path,
+                "render_config": dict(render_config),
+                "creative_plan": dict(creative_plan),
+                "lyrics_data": dict(lyrics_data),
+            }
+
+            if r_attempt == 1:
+                best = candidate
+            elif _is_better_vision(vision_result, best["vision"]):
+                prev_score = best["vision"]["score"]
+                best = candidate
+                self_code_log.append(
+                    f"Attempt {r_attempt} IMPROVED score {prev_score}/10 -> {vision_result['score']}/10 "
+                    f"(kept config={pending_config_changed}, code={pending_touched_files or 'none'})."
+                )
+                for f in pending_touched_files:
+                    if f not in winning_code_files:
+                        winning_code_files.append(f)
+            else:
+                msg = (
+                    f"Attempt {r_attempt} did NOT beat best ({vision_result['score']}/10 vs best {best['vision']['score']}/10) "
+                    f"— rolling back candidate edits."
+                )
+                print(f"[main] {msg}")
+                self_code_log.append(msg)
+                if pending_code_snapshot:
+                    rolled = self_coder.rollback(repo_root, pending_code_snapshot)
+                    if "agents/lyric_sync.py" in rolled:
+                        lyric_sync = importlib.reload(lyric_sync)
+                    if "agents/renderer.py" in rolled:
+                        renderer = importlib.reload(renderer)
+                render_config = dict(pending_config_snapshot)
+                save_json(render_config_path, render_config)
+                creative_plan = dict(best["creative_plan"])
+                lyrics_data = dict(best["lyrics_data"])
+                attempt_lyrics_path = best["lyrics_path"]
+
+            pending_code_snapshot = {}
+            pending_touched_files = []
+            pending_config_changed = False
+
+            if best["vision"].get("approved"):
+                print(f"[main] Vision Critic APPROVED on attempt {best['attempt']} (score={best['vision']['score']}/10 >= {VISION_TARGET_SCORE}).")
+                break
+
+            if r_attempt >= max_render_attempts:
+                print(
+                    f"[main] Max render retries reached. Best Vision score={best['vision']['score']}/10 "
+                    f"(approved={best['vision']['approved']})."
+                )
+                break
+
+            # Prepare auto-tune / self-coder retry mutations
+            pending_config_snapshot = dict(render_config)
+            need_resync = False
+            trial_code_ok = False
+
+            if vision_result.get("needs_code_edit") and vision_result.get("target_files"):
+                edit_res = self_coder.apply_edits(
+                    repo_root=repo_root,
+                    target_files=list(vision_result.get("target_files") or []),
+                    instructions=str(vision_result.get("code_edit_instructions") or ""),
+                    critic_issues=list(vision_result.get("issues") or []),
+                    gemini_api_key=gemini_api_key,
+                )
+                if edit_res.get("applied"):
+                    trial_code_ok = True
+                    pending_code_snapshot = dict(edit_res.get("snapshot") or {})
+                    pending_touched_files = list(edit_res.get("touched_files") or [])
+                    self_code_log.append(
+                        f"Attempt {r_attempt}→{r_attempt + 1} self_coder applied {edit_res.get('patch_count')} patch(es) "
+                        f"to {pending_touched_files}: {edit_res.get('summary')}"
+                    )
+                    if "agents/lyric_sync.py" in pending_touched_files:
+                        lyric_sync = importlib.reload(lyric_sync)
+                        need_resync = True
+                    if "agents/renderer.py" in pending_touched_files:
+                        renderer = importlib.reload(renderer)
+                else:
+                    self_code_log.append(
+                        f"Attempt {r_attempt}→{r_attempt + 1} self_coder skipped/rolled back: {edit_res.get('reason')}"
+                    )
+
+            clean_patch = critic.sanitize_config_patch(vision_result.get("config_patch"))
+            changed_keys = {k: v for k, v in clean_patch.items() if render_config.get(k) != v}
+            if changed_keys:
+                old_max_words = render_config.get("phrase_max_words")
+                render_config.update(changed_keys)
+                save_json(render_config_path, render_config)
+                _apply_aspect_sync(creative_plan, render_config)
+                pending_config_changed = True
+                self_code_log.append(f"Attempt {r_attempt}→{r_attempt + 1} config_patch applied: {changed_keys}")
+                if render_config.get("phrase_max_words") != old_max_words:
+                    need_resync = True
+
+            if not trial_code_ok and not pending_config_changed:
+                self_code_log.append(
+                    f"Attempt {r_attempt}→{r_attempt + 1} stopped early: no code edits or config_patch changes proposed."
+                )
+                break
+
+            if need_resync:
+                attempt_lyrics_path = tmp_dir / f"lyrics_attempt_{r_attempt + 1}.json"
+                lyrics_data = lyric_sync.run(
+                    audio_path=mastered_wav,
+                    duration_sec=hook_dur,
+                    metaphor_plan=metaphor_plan,
+                    out_json=attempt_lyrics_path,
+                    gemini_api_key=gemini_api_key,
+                    language_hint=str(track_info.get("language") or ""),
+                    phrase_max_words=int(render_config.get("phrase_max_words") or 6),
+                )
+
+        # Promote winning attempt artifacts & ensure winning render_config is on disk
+        shutil.copy2(best["video_path"], output_video)
+        shutil.copy2(best["props_path"], props_path)
+        shutil.copy2(best["lyrics_path"], lyrics_json_path)
+        winning_render_config = dict(best["render_config"])
+        save_json(render_config_path, winning_render_config)
+        creative_plan = dict(best["creative_plan"])
+        best_vision = dict(best["vision"])
+        best_render_result = dict(best["render_result"])
+        best_render_result.setdefault("video", {})["path"] = str(output_video)
+        best_render_result["props_path"] = str(props_path)
+
+        config_diff = {k: v for k, v in winning_render_config.items() if initial_render_config.get(k) != v}
+        self_improve_payload = {
+            "improved": bool(config_diff or winning_code_files),
+            "config_changed": bool(config_diff),
+            "config_diff": config_diff,
+            "code_files_changed": winning_code_files,
+            "before_score": vision_history[0].get("score") if vision_history else None,
+            "after_score": best_vision.get("score"),
+            "best_attempt": best.get("attempt"),
+            "approved": bool(best_vision.get("approved")),
+            "log": self_code_log,
+        }
+        save_json(self_improve_path, self_improve_payload)
+
+        # Side-by-side benchmark comparison sheet
+        critic.generate_comparison_sheet(
+            reel_keyframes=list(best_vision.get("reel_keyframes") or []),
+            reference_keyframes=reference_keyframes,
+            out_path=comparison_sheet_path,
+            meta={
+                "song_title": track_info.get("title", ""),
+                "artist": track_info.get("artist", ""),
+                "aspect_ratio_mode": creative_plan.get("aspect_ratio_mode", "full_9_16"),
+                "ref_count": int(master_playbook.get("source_count") or 0),
+                "score": best_vision.get("score"),
+                "approved": bool(best_vision.get("approved")),
+            },
         )
 
-        # Honest post-render verification
-        post_render = critic.run_post_render_checks(
-            render_result=render_result,
-            caption_path=caption_path,
-            lyrics_json_path=lyrics_json_path,
-            props_path=props_path,
-        )
-
-        # Strict Instagram posting gate
+        # Hard Instagram Publish Gate
         ig_uploaded = False
         ig_result = None
         full_caption = f"{hook_plan.get('caption', '')}\n\n{' '.join(hook_plan.get('hashtags') or [])}".strip()
 
-        if dry_run:
-            print(f"[instagram] DRY_RUN=true — skipping upload. Artifact ready at {output_video}.")
-        elif not ig_user_id or not ig_access_token:
-            print(f"[instagram] IG_USER_ID or IG_ACCESS_TOKEN empty — skipping upload. Artifact ready at {output_video}.")
+        vision_gate_ok = (
+            bool(best_vision.get("approved"))
+            and float(best_vision.get("score") or 0.0) >= VISION_TARGET_SCORE
+            and not (best_vision.get("hard_failures") or [])
+        )
+
+        if not vision_gate_ok:
+            gate_status = "NEEDS_REVIEW — Upload Blocked"
+            gate_reason = (
+                f"Vision Critic score={best_vision.get('score')}/10 (need >= {VISION_TARGET_SCORE}) "
+                f"or hard failures={best_vision.get('hard_failures')}"
+            )
+            print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
         elif not critic_result.get("approved"):
-            print(
-                f"[instagram] Pre-render Critic did NOT approve (score={critic_result.get('score')}/10 < 8) — "
-                f"blocking Instagram upload. Artifact ready at {output_video}."
-            )
-        elif not post_render.get("passed"):
-            print(
-                f"[instagram] Post-render checks FAILED ({post_render.get('failures')}) — "
-                f"blocking Instagram upload. Artifact ready at {output_video}."
-            )
+            gate_status = "NEEDS_REVIEW — Upload Blocked"
+            gate_reason = f"Pre-render Critic score={critic_result.get('score')}/10 < 8.0"
+            print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
+        elif dry_run:
+            gate_status = "APPROVED (DRY_RUN)"
+            gate_reason = f"DRY_RUN=true; Vision score={best_vision.get('score')}/10 passed gate"
+            print(f"[instagram] {gate_status} — skipping upload. Artifact ready at {output_video}.")
+        elif not ig_user_id or not ig_access_token:
+            gate_status = "APPROVED (No IG Creds)"
+            gate_reason = f"IG credentials unset; Vision score={best_vision.get('score')}/10 passed gate"
+            print(f"[instagram] {gate_status} — skipping upload. Artifact ready at {output_video}.")
         else:
             ig_result = upload_to_instagram_reel(
                 video_path=output_video,
@@ -337,8 +681,10 @@ def main() -> int:
                 public_video_url=public_video_url,
             )
             ig_uploaded = True
+            gate_status = "PUBLISHED"
+            gate_reason = f"Passed all gates ({best_vision.get('score')}/10) and published to Instagram"
 
-        # Save final UTF-8 report separating pre-render score & post-render checks
+        # Save final UTF-8 report
         write_utf8_text(
             critic_report_path,
             critic.format_critic_report(
@@ -347,7 +693,9 @@ def main() -> int:
                 critic_history,
                 dry_run=dry_run,
                 instagram_uploaded=ig_uploaded,
-                post_render=post_render,
+                post_render=best_vision,
+                vision_history=vision_history,
+                self_code_log=self_code_log,
             ),
         )
         print(f"[main] Saved critic report -> {critic_report_path} (UTF-8)")
@@ -355,21 +703,40 @@ def main() -> int:
         summary_payload = {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
             "dry_run": dry_run,
+            "gate_status": gate_status,
+            "gate_reason": gate_reason,
+            "master_playbook_source_count": int(master_playbook.get("source_count") or 0),
             "analyzer": analyzer_result,
             "track": {k: v for k, v in track_info.items() if k != "raw_audio_path"},
             "metaphor_plan": metaphor_plan,
             "hook_plan": hook_plan,
             "creative_plan": creative_plan,
-            "lyrics_sync": {k: v for k, v in lyrics_data.items() if k not in {"words", "phrases"}},
+            "lyrics_sync": {k: v for k, v in best["lyrics_data"].items() if k not in {"words", "phrases"}},
             "critic_final": critic_result,
             "critic_history": critic_history,
-            "post_render_checks": post_render,
-            "render": render_result,
+            "vision_final": {k: v for k, v in best_vision.items() if k != "reel_keyframes"},
+            "vision_history": [{k: v for k, v in vh.items() if k != "reel_keyframes"} for vh in vision_history],
+            "self_improve": self_improve_payload,
+            "render": best_render_result,
+            "comparison_sheet": str(comparison_sheet_path),
             "instagram_uploaded": ig_uploaded,
             "instagram_result": ig_result,
         }
         save_json(plan_path, summary_payload)
         print(f"[main] Saved full pipeline plan -> {plan_path} (UTF-8)")
+
+        _write_github_step_summary(
+            track_info=track_info,
+            master_playbook=master_playbook,
+            plan_score=critic_result.get("score"),
+            vision_history=vision_history,
+            best_vision=best_vision,
+            self_code_log=self_code_log,
+            gate_status=gate_status,
+            gate_reason=gate_reason,
+            dry_run=dry_run,
+            ig_uploaded=ig_uploaded,
+        )
 
         if not skip_history_update:
             history.setdefault("reels", []).append(
@@ -386,10 +753,12 @@ def main() -> int:
                     "audio_mode": creative_plan["audio_mode"],
                     "branding_mode": creative_plan["branding_mode"],
                     "critic_score": critic_result["score"],
-                    "approved": bool(critic_result["approved"]),
-                    "post_render_passed": bool(post_render["passed"]),
+                    "vision_score": best_vision.get("score"),
+                    "approved": bool(best_vision.get("approved") and critic_result.get("approved")),
+                    "post_render_passed": bool(best_vision.get("approved")),
                     "dry_run": dry_run,
                     "instagram_uploaded": ig_uploaded,
+                    "gate_status": gate_status,
                 }
             )
             save_json(history_path, history)

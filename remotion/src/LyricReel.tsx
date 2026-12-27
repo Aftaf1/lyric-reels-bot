@@ -55,10 +55,16 @@ function nearestBeatPulse(t: number, beats: number[]): number {
   return x * x;
 }
 
-const ParticleField: React.FC<{ accent: string; frame: number; fps: number }> = ({ accent, frame, fps }) => {
+const ParticleField: React.FC<{ accent: string; frame: number; fps: number; count: number }> = ({
+  accent,
+  frame,
+  fps,
+  count,
+}) => {
   const t = frame / fps;
   const particles = useMemo(() => {
-    return Array.from({ length: 18 }, (_, i) => {
+    const safeCount = Math.max(0, Math.min(40, Math.round(count || 18)));
+    return Array.from({ length: safeCount }, (_, i) => {
       const seed = (i + 1) * 97.31;
       const x = ((Math.sin(seed) * 0.5 + 0.5) * 92 + 4);
       const baseY = ((Math.cos(seed * 1.7) * 0.5 + 0.5) * 100);
@@ -68,7 +74,7 @@ const ParticleField: React.FC<{ accent: string; frame: number; fps: number }> = 
       const opacity = 0.14 + (i % 4) * 0.06;
       return { x, baseY, speed, size, sway, opacity, phase: i * 1.13 };
     });
-  }, []);
+  }, [count]);
 
   return (
     <AbsoluteFill style={{ pointerEvents: "none", overflow: "hidden" }}>
@@ -108,7 +114,21 @@ const SceneLayer: React.FC<{
   isFirst: boolean;
   isLast: boolean;
   beatPulse: number;
-}> = ({ scene, frame, fps, crossDissolveSec, paletteBg, accent, isFirst, isLast, beatPulse }) => {
+  kenBurnsZoom: number;
+  particleCount: number;
+}> = ({
+  scene,
+  frame,
+  fps,
+  crossDissolveSec,
+  paletteBg,
+  accent,
+  isFirst,
+  isLast,
+  beatPulse,
+  kenBurnsZoom,
+  particleCount,
+}) => {
   const t = frame / fps;
   const fade = Math.max(0.35, crossDissolveSec);
   const startDraw = isFirst ? 0 : scene.start_sec - fade * 0.5;
@@ -135,33 +155,33 @@ const SceneLayer: React.FC<{
       });
   const opacity = Math.min(fadeIn, fadeOut);
 
-  // Smooth 2.5D Ken Burns zoom, pan & gentle tilt
+  const zMax = Math.max(1.06, Math.min(1.26, kenBurnsZoom || 1.13));
   const motion = scene.camera_motion || "zoom_in";
-  let scale = interpolate(localNorm, [0, 1], [1.03, 1.13]);
+  let scale = interpolate(localNorm, [0, 1], [1.03, zMax]);
   let tx = 0;
   let ty = 0;
   let rotX = 0;
   let rotY = 0;
 
   if (motion === "zoom_out") {
-    scale = interpolate(localNorm, [0, 1], [1.13, 1.03]);
+    scale = interpolate(localNorm, [0, 1], [zMax, 1.03]);
   } else if (motion === "pan_left") {
-    scale = 1.12;
+    scale = Math.max(1.12, zMax - 0.01);
     tx = interpolate(localNorm, [0, 1], [2.4, -2.4]);
   } else if (motion === "pan_right") {
-    scale = 1.12;
+    scale = Math.max(1.12, zMax - 0.01);
     tx = interpolate(localNorm, [0, 1], [-2.4, 2.4]);
   } else if (motion === "tilt_up") {
-    scale = 1.12;
+    scale = Math.max(1.12, zMax - 0.01);
     ty = interpolate(localNorm, [0, 1], [2.2, -2.2]);
   } else if (motion === "drift_diagonal") {
-    scale = interpolate(localNorm, [0, 1], [1.05, 1.13]);
+    scale = interpolate(localNorm, [0, 1], [1.05, zMax]);
     tx = interpolate(localNorm, [0, 1], [-1.8, 1.8]);
     ty = interpolate(localNorm, [0, 1], [1.4, -1.4]);
   }
   rotX = interpolate(localNorm, [0, 1], [-0.8, 0.8]);
   rotY = interpolate(localNorm, [0, 1], [motion === "pan_left" ? 1.2 : -1.0, motion === "pan_left" ? -1.2 : 1.0]);
-  scale += beatPulse * 0.016;
+  scale += beatPulse * 0.018;
 
   return (
     <AbsoluteFill style={{ opacity, backgroundColor: paletteBg, overflow: "hidden" }}>
@@ -184,7 +204,7 @@ const SceneLayer: React.FC<{
           />
         ) : null}
       </AbsoluteFill>
-      {scene.kind === "image" ? <ParticleField accent={accent} frame={frame} fps={fps} /> : null}
+      {scene.kind === "image" ? <ParticleField accent={accent} frame={frame} fps={fps} count={particleCount} /> : null}
     </AbsoluteFill>
   );
 };
@@ -199,10 +219,23 @@ const PhraseTypography: React.FC<{
   fontSize: number;
   beatPulse: number;
   delayFirstStartSec: number;
-}> = ({ phrases, frame, fps, displayFontFamily, textColor, accentColor, fontSize, beatPulse, delayFirstStartSec }) => {
+  wordGapEm: number;
+  activeWordScale: number;
+}> = ({
+  phrases,
+  frame,
+  fps,
+  displayFontFamily,
+  textColor,
+  accentColor,
+  fontSize,
+  beatPulse,
+  delayFirstStartSec,
+  wordGapEm,
+  activeWordScale,
+}) => {
   const t = frame / fps;
 
-  // Find active phrase (allow tiny overlap fade-out)
   const activeIndex = phrases.findIndex((p, idx) => {
     const start = idx === 0 ? Math.max(p.start_sec, delayFirstStartSec) : p.start_sec;
     const nextStart = idx < phrases.length - 1 ? phrases[idx + 1].start_sec : p.end_sec + 0.6;
@@ -261,8 +294,8 @@ const PhraseTypography: React.FC<{
           flexWrap: "wrap",
           justifyContent: "center",
           alignItems: "baseline",
-          columnGap: Math.round(fontSize * 0.35),
-          rowGap: Math.round(fontSize * 0.14),
+          columnGap: Math.round(fontSize * Math.max(0.28, wordGapEm || 0.36)),
+          rowGap: Math.round(fontSize * 0.16),
           maxWidth: "92%",
           textAlign: "center",
           padding: `${Math.round(fontSize * 0.45)}px ${Math.round(fontSize * 0.55)}px`,
@@ -280,7 +313,8 @@ const PhraseTypography: React.FC<{
             ? spring({ frame: wordFrame, fps, config: { damping: 14, stiffness: 160, mass: 0.7 } })
             : 0;
           const wOpacity = isActive ? 1 : isPast ? 0.94 : 0.44;
-          const wScale = isActive ? 1 + 0.075 * Math.min(1, pop) + beatPulse * 0.02 : 1;
+          const liftScale = Math.max(0.02, Math.min(0.16, (activeWordScale || 1.08) - 1));
+          const wScale = isActive ? 1 + liftScale * Math.min(1, pop) + beatPulse * 0.02 : 1;
           const wY = isActive ? -3 * Math.min(1, pop) : isPast ? 0 : 6;
           const color = isActive ? accentColor : textColor;
           const shadow = isActive
@@ -455,9 +489,17 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const beatPulse = nearestBeatPulse(t, props.beats || []);
   const hookDur = Number(props.hookDurationSec) || 12;
   const outroDur = Number(props.outroDurationSec) || 1.5;
-  const crossDissolveSec = Math.max(0.4, Number(props.crossDissolveSec) || 0.6);
-  const grainOpacity = Math.min(0.11, Math.max(0.03, (props.grainStrength || 0.07) * 0.85));
-  const vignetteStrength = Math.min(0.75, Math.max(0.22, props.vignetteStrength || 0.45));
+  const crossDissolveSec = Math.max(0.35, Number(props.crossDissolveSec) || 0.6);
+  const grainOpacity = Math.min(0.12, Math.max(0.02, (props.grainStrength ?? 0.06) * 0.9));
+  const vignetteStrength = Math.min(0.75, Math.max(0.22, props.vignetteStrength ?? 0.42));
+  const glowIntensity = Math.min(0.4, Math.max(0.02, props.glowIntensity ?? 0.16));
+  const lightLeakOpacity = Math.min(0.35, Math.max(0, props.lightLeakOpacity ?? 0.14));
+  const scrimOpacity = Math.min(0.75, Math.max(0.1, props.scrimOpacity ?? 0.36));
+  const fontSizeScale = Math.min(1.4, Math.max(0.72, props.fontSizeScale ?? 1.0));
+  const wordGapEm = Math.min(0.7, Math.max(0.24, props.wordGapEm ?? 0.36));
+  const activeWordScale = Math.min(1.25, Math.max(1.01, props.activeWordScale ?? 1.08));
+  const kenBurnsZoom = Math.min(1.26, Math.max(1.06, props.kenBurnsZoom ?? 1.13));
+  const particleCount = Math.min(40, Math.max(0, Math.round(props.particleCount ?? 18)));
 
   // Smooth cross-dissolve into minimalist outro card (no harsh white flash)
   const outroStart = Math.max(0.5, hookDur - 0.5);
@@ -481,12 +523,27 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       )
     : 0;
 
+  // Soft drifting light leak that swells gently across scene transitions
+  let transitionPulse = 0;
+  for (let i = 1; i < (props.scenes || []).length; i += 1) {
+    const dist = Math.abs(t - props.scenes[i].start_sec);
+    if (dist < crossDissolveSec * 0.9) {
+      const n = 1 - dist / (crossDissolveSec * 0.9);
+      if (n * n > transitionPulse) transitionPulse = n * n;
+    }
+  }
+  const leakX = 50 + Math.sin(t * 0.38) * 34;
+  const leakY = 36 + Math.cos(t * 0.27) * 24;
+  const effectiveLeak = Math.min(0.42, lightLeakOpacity * (0.65 + 0.95 * transitionPulse));
+
   const isLetterbox = props.aspectRatioMode === "letterbox_16_9";
   const isRotated = props.aspectRatioMode === "rotated_16_9";
   const stageW = isRotated ? ROT_W : OUT_W;
   const stageH = isRotated ? ROT_H : isLetterbox ? LETTERBOX_H : OUT_H;
-  const lyricFontSize = isRotated ? 72 : isLetterbox ? 50 : 66;
+  const baseFontSize = isRotated ? 72 : isLetterbox ? 50 : 66;
+  const lyricFontSize = Math.round(baseFontSize * fontSizeScale);
   const grainSeed = (Math.floor(frame / 2) % 97) + 1;
+  const scrimScale = scrimOpacity / 0.36;
 
   const renderStageInner = () => (
     <div style={{ position: "relative", width: stageW, height: stageH, overflow: "hidden", backgroundColor: palette.bg }}>
@@ -502,6 +559,8 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
           isFirst={idx === 0}
           isLast={idx === props.scenes.length - 1}
           beatPulse={beatPulse}
+          kenBurnsZoom={kenBurnsZoom}
+          particleCount={particleCount}
         />
       ))}
 
@@ -509,17 +568,27 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       <AbsoluteFill
         style={{
           pointerEvents: "none",
-          background: `radial-gradient(ellipse 68% 54% at 50% 48%, ${hexToRgba(palette.accent, 0.14 + beatPulse * 0.08)} 0%, ${hexToRgba(palette.primary, 0.06)} 46%, rgba(0,0,0,0) 78%)`,
+          background: `radial-gradient(ellipse 68% 54% at 50% 48%, ${hexToRgba(palette.accent, Math.min(0.5, glowIntensity + beatPulse * 0.08))} 0%, ${hexToRgba(palette.primary, glowIntensity * 0.42)} 46%, rgba(0,0,0,0) 78%)`,
           mixBlendMode: "screen",
         }}
       />
+
+      {/* Animated subtle warm light leak drifting across scene transitions */}
+      {effectiveLeak > 0.005 ? (
+        <AbsoluteFill
+          style={{
+            pointerEvents: "none",
+            background: `radial-gradient(circle 58% at ${leakX.toFixed(1)}% ${leakY.toFixed(1)}%, ${hexToRgba(palette.accent, effectiveLeak)} 0%, ${hexToRgba(palette.primary, effectiveLeak * 0.55)} 34%, rgba(0,0,0,0) 72%)`,
+            mixBlendMode: "screen",
+          }}
+        />
+      ) : null}
 
       {/* Dark readability scrim */}
       <AbsoluteFill
         style={{
           pointerEvents: "none",
-          background:
-            "linear-gradient(180deg, rgba(0,0,0,0.44) 0%, rgba(0,0,0,0.16) 28%, rgba(0,0,0,0.28) 52%, rgba(0,0,0,0.22) 74%, rgba(0,0,0,0.52) 100%)",
+          background: `linear-gradient(180deg, rgba(0,0,0,${Math.min(0.82, 0.44 * scrimScale).toFixed(2)}) 0%, rgba(0,0,0,${Math.min(0.6, 0.16 * scrimScale).toFixed(2)}) 28%, rgba(0,0,0,${Math.min(0.68, 0.28 * scrimScale).toFixed(2)}) 52%, rgba(0,0,0,${Math.min(0.62, 0.22 * scrimScale).toFixed(2)}) 74%, rgba(0,0,0,${Math.min(0.86, 0.52 * scrimScale).toFixed(2)}) 100%)`,
         }}
       />
 
@@ -559,6 +628,8 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
         fontSize={lyricFontSize}
         beatPulse={beatPulse}
         delayFirstStartSec={isRotated && props.showRotateIcon ? 0.8 : 0}
+        wordGapEm={wordGapEm}
+        activeWordScale={activeWordScale}
       />
     </div>
   );

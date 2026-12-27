@@ -61,6 +61,14 @@ export interface LyricReelProps {
   fontPairing: FontPairing;
   grainStrength: number;
   vignetteStrength: number;
+  glowIntensity?: number;
+  lightLeakOpacity?: number;
+  scrimOpacity?: number;
+  fontSizeScale?: number;
+  wordGapEm?: number;
+  activeWordScale?: number;
+  kenBurnsZoom?: number;
+  particleCount?: number;
   beats: number[];
   scenes: SceneAsset[];
   phrases: LyricPhrase[];

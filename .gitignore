@@ -29,3 +29,4 @@ references/.tmp/
 *.mp4
 !references/*.mp4
 !assets/clips/*.mp4
+!assets/references/*.mp4

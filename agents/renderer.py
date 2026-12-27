@@ -29,7 +29,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 import requests
 
-from agents.utils import clamp, env_bool, parse_hex_color, save_json
+from agents.utils import clamp, env_bool, load_json, parse_hex_color, save_json
 
 OUT_W = 1080
 OUT_H = 1920
@@ -281,6 +281,7 @@ def _prepare_dropin_video_clips(
     vh: int,
     fps: int,
     media_dir: Path,
+    cross_dissolve_sec: float = CROSS_DISSOLVE_SEC,
 ) -> list[dict[str, Any]]:
     """Auto-trim, crop/scale, color-grade, and strip audio from drop-in clips in assets/clips/."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -303,7 +304,7 @@ def _prepare_dropin_video_clips(
     scenes: list[dict[str, Any]] = []
     for idx, shot in enumerate(shots):
         clip = found[idx % len(found)]
-        clip_dur = max(0.5, float(shot["duration_sec"]) + CROSS_DISSOLVE_SEC + 0.25)
+        clip_dur = max(0.5, float(shot["duration_sec"]) + cross_dissolve_sec + 0.25)
         out_name = f"clip_{idx}.mp4"
         out_file = media_dir / out_name
         vf = (
@@ -504,6 +505,16 @@ def _verify_video(video_path: Path) -> dict:
     return summary
 
 
+def _cfg_num(cfg: dict[str, Any], key: str, default: float) -> float:
+    val = cfg.get(key)
+    if val is None:
+        return float(default)
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return float(default)
+
+
 def run(
     track_info: dict,
     metaphor_plan: dict,
@@ -518,10 +529,26 @@ def run(
     clips_dir: Path = Path("assets/clips"),
     remotion_dir: Path = Path("remotion"),
     props_out_path: Path = Path("output/remotion_props.json"),
+    render_config: Optional[dict[str, Any]] = None,
+    reuse_existing_media: bool = False,
 ) -> dict:
     """Prepare media assets & word-synced props and render output/reel.mp4 with Remotion."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    rcfg = dict(render_config) if render_config is not None else (load_json(Path("data/render_config.json"), default={}) or {})
+    cross_dissolve_sec = max(0.35, min(1.1, _cfg_num(rcfg, "cross_dissolve_sec", CROSS_DISSOLVE_SEC)))
+    grain_strength = max(0.02, min(0.14, _cfg_num(rcfg, "grain_strength", float(creative_plan.get("grain_strength") if creative_plan.get("grain_strength") is not None else 0.06))))
+    vignette_strength = max(0.2, min(0.75, _cfg_num(rcfg, "vignette_strength", float(creative_plan.get("vignette_strength") if creative_plan.get("vignette_strength") is not None else 0.42))))
+    glow_intensity = max(0.02, min(0.4, _cfg_num(rcfg, "glow_intensity", 0.16)))
+    light_leak_opacity = max(0.0, min(0.35, _cfg_num(rcfg, "light_leak_opacity", 0.14)))
+    scrim_opacity = max(0.1, min(0.75, _cfg_num(rcfg, "scrim_opacity", 0.36)))
+    font_size_scale = max(0.72, min(1.4, _cfg_num(rcfg, "font_size_scale", 1.0)))
+    word_gap_em = max(0.24, min(0.7, _cfg_num(rcfg, "word_gap_em", 0.36)))
+    active_word_scale = max(1.01, min(1.25, _cfg_num(rcfg, "active_word_scale", 1.08)))
+    ken_burns_zoom = max(1.06, min(1.26, _cfg_num(rcfg, "ken_burns_zoom", 1.13)))
+    particle_count = max(0, min(40, int(round(_cfg_num(rcfg, "particle_count", 18)))))
+    micro_hook_dur = max(0.8, min(3.0, _cfg_num(rcfg, "hook_micro_duration_sec", float(hook_plan.get("micro_hook_duration_sec") or 1.8))))
 
     # 1. Master audio (reuse pre-mastered WAV if main.py already ran it before lyric_sync)
     if mastered_audio_path and mastered_audio_path.exists():
@@ -538,10 +565,12 @@ def run(
     creative_plan["shots"] = shots
 
     fps = max(24, min(60, int(os.getenv("REEL_FPS", "30") or 30)))
-    outro_dur = max(1.2, float(creative_plan.get("outro_duration_sec") or 1.4))
+    outro_dur = max(1.0, min(2.4, _cfg_num(rcfg, "outro_duration_sec", float(creative_plan.get("outro_duration_sec") or 1.4))))
     total_dur = hook_duration + outro_dur
 
-    aspect_mode = creative_plan["aspect_ratio_mode"]
+    aspect_mode = str(creative_plan.get("aspect_ratio_mode") or rcfg.get("aspect_ratio_mode") or "full_9_16")
+    if aspect_mode not in {"full_9_16", "letterbox_16_9", "rotated_16_9"}:
+        aspect_mode = "full_9_16"
     if aspect_mode == "full_9_16":
         vw, vh, fw, fh = OUT_W, OUT_H, 576, 1024
     elif aspect_mode == "letterbox_16_9":
@@ -549,22 +578,63 @@ def run(
     else:
         vw, vh, fw, fh = ROTATED_W, ROTATED_H, 1024, 576
 
-    # 3. Clean & stage remotion/public/media/
+    # 3. Clean & stage remotion/public/media/ (or reuse during retry loop for apples-to-apples tuning)
     media_dir = remotion_dir / "public" / "media"
-    if media_dir.exists():
-        shutil.rmtree(media_dir)
-    media_dir.mkdir(parents=True, exist_ok=True)
+    media_meta_path = media_dir / "media_meta.json"
+    reused = False
+    scenes: list[dict[str, Any]] = []
+    visual_source = ""
 
-    audio_m4a = media_dir / "audio_mastered.m4a"
-    _encode_audio_for_remotion(mastered_wav, total_dur, audio_m4a)
+    if reuse_existing_media and media_meta_path.exists():
+        meta = load_json(media_meta_path, default={}) or {}
+        cached_scenes = meta.get("scenes") or []
+        audio_m4a = media_dir / "audio_mastered.m4a"
+        files_ok = (
+            meta.get("aspect_mode") == aspect_mode
+            and len(cached_scenes) == len(shots)
+            and audio_m4a.exists()
+            and all((remotion_dir / "public" / str(sc.get("src") or "")).exists() for sc in cached_scenes)
+            and abs(float(meta.get("total_dur") or 0.0) - total_dur) < 0.05
+        )
+        if files_ok:
+            scenes = cached_scenes
+            visual_source = f"{meta.get('visual_source', 'cached')}:reused"
+            reused = True
+            print(f"[renderer] Reusing staged media assets ({visual_source}, aspect={aspect_mode}).")
 
-    # Drop-in video clips take priority over generated artwork
-    scenes = _prepare_dropin_video_clips(clips_dir, shots, creative_plan.get("color_palette") or {}, vw, vh, fps, media_dir)
-    if scenes:
-        visual_source = f"dropin_clips:{len(scenes)}"
-    else:
-        scenes, visual_source = _prepare_artwork_scenes(
-            shots, creative_plan, cf_account_id, cf_api_token, vw, vh, fw, fh, media_dir
+    if not reused:
+        if media_dir.exists():
+            shutil.rmtree(media_dir)
+        media_dir.mkdir(parents=True, exist_ok=True)
+
+        audio_m4a = media_dir / "audio_mastered.m4a"
+        _encode_audio_for_remotion(mastered_wav, total_dur, audio_m4a)
+
+        # Drop-in video clips take priority over generated artwork
+        scenes = _prepare_dropin_video_clips(
+            clips_dir,
+            shots,
+            creative_plan.get("color_palette") or {},
+            vw,
+            vh,
+            fps,
+            media_dir,
+            cross_dissolve_sec=cross_dissolve_sec,
+        )
+        if scenes:
+            visual_source = f"dropin_clips:{len(scenes)}"
+        else:
+            scenes, visual_source = _prepare_artwork_scenes(
+                shots, creative_plan, cf_account_id, cf_api_token, vw, vh, fw, fh, media_dir
+            )
+        save_json(
+            media_meta_path,
+            {
+                "aspect_mode": aspect_mode,
+                "total_dur": round(total_dur, 3),
+                "visual_source": visual_source,
+                "scenes": scenes,
+            },
         )
 
     # 4. Exact word-level synced phrases from lyric_sync (never hallucinated duplicates)
@@ -586,20 +656,28 @@ def run(
         "fps": fps,
         "hookDurationSec": round(hook_duration, 3),
         "outroDurationSec": round(outro_dur, 3),
-        "crossDissolveSec": CROSS_DISSOLVE_SEC,
+        "crossDissolveSec": round(cross_dissolve_sec, 3),
         "aspectRatioMode": aspect_mode,
-        "showRotateIcon": bool(creative_plan.get("show_rotate_icon")),
+        "showRotateIcon": bool(aspect_mode == "rotated_16_9" and creative_plan.get("show_rotate_icon")),
         "audioSrc": "media/audio_mastered.m4a",
         "songTitle": str(track_info.get("title") or ""),
         "artist": str(track_info.get("artist") or ""),
         "brandHandle": str(creative_plan.get("brand_handle") or "lyrisongs"),
         "brandingMode": str(creative_plan.get("branding_mode") or "minimal_watermark"),
         "microHookText": str(hook_plan.get("micro_hook_text") or ""),
-        "microHookDurationSec": float(hook_plan.get("micro_hook_duration_sec") or 1.9),
+        "microHookDurationSec": round(micro_hook_dur, 3),
         "palette": dict(creative_plan.get("color_palette") or {}),
         "fontPairing": dict(creative_plan.get("font_pairing") or {}),
-        "grainStrength": float(creative_plan.get("grain_strength") or 0.08),
-        "vignetteStrength": float(creative_plan.get("vignette_strength") or 0.44),
+        "grainStrength": round(grain_strength, 3),
+        "vignetteStrength": round(vignette_strength, 3),
+        "glowIntensity": round(glow_intensity, 3),
+        "lightLeakOpacity": round(light_leak_opacity, 3),
+        "scrimOpacity": round(scrim_opacity, 3),
+        "fontSizeScale": round(font_size_scale, 3),
+        "wordGapEm": round(word_gap_em, 3),
+        "activeWordScale": round(active_word_scale, 3),
+        "kenBurnsZoom": round(ken_burns_zoom, 3),
+        "particleCount": particle_count,
         "beats": beats,
         "scenes": scenes,
         "phrases": phrases,
@@ -633,10 +711,11 @@ def run(
     return {
         "engine": "remotion",
         "video": verified,
+        "aspect_ratio_mode": aspect_mode,
         "hook_duration_sec": round(hook_duration, 3),
         "outro_duration_sec": round(outro_dur, 3),
         "expected_total_duration_sec": round(total_dur, 3),
-        "cross_dissolve_sec": CROSS_DISSOLVE_SEC,
+        "cross_dissolve_sec": round(cross_dissolve_sec, 3),
         "beat_source": beat_source,
         "beat_count": len(beats),
         "visual_source": visual_source,

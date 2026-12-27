@@ -20,16 +20,17 @@ viral_analyzer
 - `references/urls.txt` — Optional viral Shorts/Reel URLs for `viral_analyzer` to download and study.
 - `references/*.mp4` — Optional local reference clips to analyze.
 - `references/analyzed/` — Saved Gemini multimodal JSON breakdowns per reference video.
-- `viral_playbook.json` — 8 preloaded visual archetypes (`gothic_crimson_gold_collage`, `wong_kar_wai_neon_rain`, `grainy_35mm_indie_film`, `stark_bw_noir`, `warm_golden_hour_nostalgia`, `minimalist_editorial`, `midnight_blue_velvet_cinema`, `monsoon_cyan_flash_analog`) plus 3 aspect ratio modes:
+- `viral_playbook.json` — Version 2 playbook containing 17 quality-benchmark archetypes (including 9 distilled high-retention editing benchmarks: Minimalist Editorial Kinetic, Dark Code / Terminal Lyric, Everyday Digital UI Metaphor, Tactile Storybook Surrealism, Dark Academia / Gothic Frames, Painterly Romance Contrast, Crimson Graphic-Novel Noir, Baroque Depth Collage, and Celestial Dreamscape + Waveform), strict **never-clone** originality policy, plus 3 aspect ratio modes:
   - `full_9_16` — Full-bleed `1080x1920`
   - `letterbox_16_9` — Cinema `1080x608` band framed inside `1080x1920`
   - `rotated_16_9` — Widescreen `1920x1080` rotated 90° CW into `1080x1920` with a 1.0s upright rotate-phone icon
-- `history.json` — Tracks previously used songs, archetypes, and aspect ratio modes to prevent consecutive repeats.
+- `history.json` — Tracks previously used songs, archetypes, original concepts, primary palette colors, and aspect ratio modes to prevent consecutive repeats.
 
 ## Outputs
 
 - `output/reel.mp4` — Instagram-ready `1080x1920`, 30 fps, H.264 `yuv420p`, closed 2s GOP, stereo AAC 44.1 kHz, `+faststart`.
 - `output/caption.txt` — 1-line trendy caption, hashtags, and pinned comment question.
+- `output/critic_report.txt` — Human-readable Critic score breakdown, originality checks, and retry summary.
 - `output/plan.json` — Full track metadata, metaphor plan, hook plan, shot list, critic score history, and render summary.
 
 ## GitHub Actions
@@ -37,8 +38,8 @@ viral_analyzer
 [`.github/workflows/daily_reel.yml`](.github/workflows/daily_reel.yml):
 - **Schedule:** Daily at `13:00 UTC` (`18:30 IST`).
 - **Manual dispatch:** `workflow_dispatch` with boolean input `dry_run` (default: `true`).
-- **Artifact upload:** Uploads `output/reel.mp4` via `actions/upload-artifact@v7` with `archive: false`.
-- **State persistence:** Safely commits updated `history.json`, `viral_playbook.json`, and `references/analyzed/` back to `main` with `[skip ci]`.
+- **Review artifacts:** Uploads `output/reel.mp4`, `output/caption.txt`, and `output/critic_report.txt` via separate single-file `actions/upload-artifact@v7` steps (`archive: false`).
+- **Bot memory persistence:** Final step commits and pushes updated `references/analyzed/`, `viral_playbook.json`, and `history.json` back to `main` with `[skip ci]` (skipping cleanly when unchanged).
 
 ### Secrets
 

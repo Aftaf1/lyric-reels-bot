@@ -254,6 +254,13 @@ def main() -> int:
                     f"(approved=False). Rendering artifact only; Instagram upload will be blocked."
                 )
 
+        critic_report_path = output_dir / "critic_report.txt"
+        critic_report_path.write_text(
+            critic.format_critic_report(track_info, creative_plan, critic_history, dry_run=dry_run, instagram_uploaded=False),
+            encoding="utf-8",
+        )
+        print(f"[main] Saved critic report -> {critic_report_path}")
+
         # 7. Renderer
         print("\n=== Step 7/7: renderer ===")
         render_result = renderer.run(
@@ -292,6 +299,14 @@ def main() -> int:
             )
             ig_uploaded = True
 
+        # Refresh critic report with final upload outcome
+        critic_report_path.write_text(
+            critic.format_critic_report(
+                track_info, creative_plan, critic_history, dry_run=dry_run, instagram_uploaded=ig_uploaded
+            ),
+            encoding="utf-8",
+        )
+
         # Persist plan + history
         summary_payload = {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -319,6 +334,8 @@ def main() -> int:
                     "song_key": track_info["song_key"],
                     "language": track_info["language"],
                     "archetype_id": creative_plan["archetype_id"],
+                    "original_concept": creative_plan.get("original_concept", ""),
+                    "palette_primary": (creative_plan.get("color_palette") or {}).get("primary", ""),
                     "aspect_ratio_mode": creative_plan["aspect_ratio_mode"],
                     "audio_mode": creative_plan["audio_mode"],
                     "branding_mode": creative_plan["branding_mode"],

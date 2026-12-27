@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Secrets & local config
+.env
+.env.*
+cookies.txt
+*.cookies
+
+# Generated outputs
+output/
+*.mp4
+*.m4a
+*.webm
+*.wav
+*.mp3
+*.tmp

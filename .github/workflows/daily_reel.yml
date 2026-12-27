@@ -38,6 +38,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Upgrade yt-dlp to latest
+        run: pip install -U yt-dlp
+
       - name: Run @lyrisongs multi-agent pipeline
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}

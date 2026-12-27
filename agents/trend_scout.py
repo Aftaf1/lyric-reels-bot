@@ -203,28 +203,60 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
         target = f"ytsearch1:{query}"
 
     out_tmpl = str(tmp_dir / f"full_track_{idx}.%(ext)s")
+    base_opts: dict[str, Any] = {
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "outtmpl": out_tmpl,
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "retries": 3,
+        "socket_timeout": 30,
+    }
+
+    attempts: list[tuple[str, dict[str, Any]]] = []
     with temporary_cookie_file(yt_cookies, tmp_dir) as cookie_path:
-        ydl_opts: dict[str, Any] = {
-            "format": "bestaudio[ext=m4a]/bestaudio/best",
-            "outtmpl": out_tmpl,
-            "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
-            "retries": 3,
-            "socket_timeout": 30,
-        }
         if cookie_path:
-            ydl_opts["cookiefile"] = str(cookie_path)
-            print("[trend_scout] Applying YT_COOKIES to yt-dlp.")
+            attempts.append(("cookies", {"cookiefile": str(cookie_path)}))
+        attempts.append(
+            (
+                "no_cookies:android,ios,web_safari",
+                {"extractor_args": {"youtube": {"player_client": ["android", "ios", "web_safari"]}}},
+            )
+        )
+        attempts.append(
+            (
+                "no_cookies:tv_embedded,mweb",
+                {"extractor_args": {"youtube": {"player_client": ["tv_embedded", "mweb"]}}},
+            )
+        )
 
         print(f"[trend_scout] Downloading candidate track: {candidate.get('title')} — {candidate.get('artist')} ({target})")
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(target, download=True)
-            if info and "entries" in info:
-                entries = [e for e in info["entries"] if e]
-                if not entries:
-                    raise RuntimeError(f"No YouTube results found for {target}")
-                info = entries[0]
+        info = None
+        attempt_errors: list[str] = []
+        for label, extra_opts in attempts:
+            # Clear partial leftovers from any failed prior attempt
+            for stale in tmp_dir.glob(f"full_track_{idx}.*"):
+                stale.unlink(missing_ok=True)
+            ydl_opts = {**base_opts, **extra_opts}
+            try:
+                print(f"[trend_scout] Attempting yt-dlp strategy '{label}'...")
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info = ydl.extract_info(target, download=True)
+                    if info and "entries" in info:
+                        entries = [e for e in info["entries"] if e]
+                        if not entries:
+                            raise RuntimeError(f"No YouTube results found for {target}")
+                        info = entries[0]
+                break
+            except Exception as exc:  # noqa: BLE001
+                err_msg = str(exc)
+                attempt_errors.append(f"{label}: {err_msg}")
+                if "the page needs to be reloaded" in err_msg.lower():
+                    print(f"[trend_scout] Strategy '{label}' hit 'The page needs to be reloaded'; trying cookieless fallback...")
+                else:
+                    print(f"[trend_scout] Strategy '{label}' failed: {err_msg}")
+        else:
+            raise RuntimeError(f"All yt-dlp strategies failed ({' | '.join(attempt_errors)})")
 
     downloaded = sorted(
         p for p in tmp_dir.glob(f"full_track_{idx}.*") if p.is_file() and p.stat().st_size > 20_000

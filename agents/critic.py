@@ -430,7 +430,7 @@ def run_vision_critic(
     out_frames_dir: Path,
     gemini_api_key: str = "",
     attempt: int = 1,
-    target_score: float = 8.5,
+    target_score: float = 9.8,
 ) -> dict:
     """Real multimodal Vision Critic inspecting rendered output/reel.mp4 vs master_playbook & references."""
     import numpy as np
@@ -532,19 +532,23 @@ def run_vision_critic(
         config_patch["particle_count"] = 24
         config_patch["light_leak_opacity"] = 0.2
 
-    # Baseline deterministic scores
+    # Baseline deterministic scores (offline ceiling stays < 9.8 because Blind Parity Check requires Gemini Vision)
     det_dims = {
         "framing_full_9_16": 9.2 if (aspect_mode == "full_9_16" and not lb_detected) else 5.5,
         "lyric_accuracy_clarity": 8.9 if (not dup_pairs and not bad_lyric_tokens and phrases) else 5.5,
         "motion_pacing_energy": round(clamp(8.9 - static_penalty, 4.0, 9.5), 1),
-        "typography_legibility": 8.8,
+        "typography_hierarchy_legibility": 8.8,
+        "active_word_highlight_timing": 8.7 if str(lyrics_meta.get("source") or "").startswith("faster-whisper") else 7.8,
+        "color_grading_and_outro_polish": 8.8 if float(props.get("outroDurationSec") or 0.0) >= 1.2 else 7.5,
         "benchmark_blended_polish": 8.7 if (cross_sec > 0 and len(scenes) >= 2) else 6.0,
     }
     score = round(sum(det_dims.values()) / len(det_dims), 1)
-    summary = "Deterministic vision & integrity checks completed."
+    indistinguishable_from_reference = False
+    blind_parity_checked = False
+    summary = "Deterministic vision & integrity checks completed (Blind Parity Check not run)."
     source = "deterministic_vision_critic"
 
-    # 2. Gemini Multimodal Vision inspection side-by-side vs reference keyframes & master_playbook
+    # 2. Gemini Multimodal Vision inspection + Blind Parity Check vs reference keyframes & master_playbook
     valid_ref_paths = [Path(p) for p in reference_keyframes if Path(p).exists()][:4]
     if gemini_api_key and reel_frames:
         try:
@@ -553,7 +557,7 @@ def run_vision_critic(
             ref_imgs = [Image.open(p).convert("RGB") for p in valid_ref_paths]
             lyric_texts = [str(p.get("text") or "") for p in phrases]
             prompt = (
-                "You are a ruthless senior Creative Director & Vision Critic for @lyrisongs.\n"
+                "You are a ruthless senior Creative Director & Blind Parity Vision Critic for @lyrisongs.\n"
                 f"The FIRST {len(rendered_imgs)} images are keyframes sampled chronologically from OUR rendered 9:16 Reel.\n"
                 + (
                     f"The NEXT {len(ref_imgs)} images are top benchmark keyframes sampled across our REFERENCE SET.\n"
@@ -565,22 +569,28 @@ def run_vision_critic(
                 f"On-screen lyrics (from {lyrics_meta.get('source', 'unknown')}): {lyric_texts}\n"
                 f"Measured specs: aspect_mode={aspect_mode}, duration={actual_dur:.2f}s, frame_motion_delta={motion_delta}, letterbox_detected={lb_detected}\n"
                 f"Deterministic hard failures so far: {hard_failures}\n\n"
-                "SCORING RULES (STRICT 0-10; approval requires >= 8.5 AND zero blocking failures):\n"
-                "- Automatic heavy penalty for letterboxing / unused black bars (must be full_9_16).\n"
-                "- Automatic heavy penalty for garbled, repeated, or hallucinated Hindi/Punjabi/English lyrics.\n"
-                "- Automatic penalty for static/low-motion frames when references are dynamic.\n"
-                "- Automatic heavy penalty for clipped, overlapping, crowded, or unreadable typography.\n"
+                f"BLIND PARITY & ZERO-TOLERANCE RULES (approval requires score >= {target_score}/10 AND indistinguishable_from_reference == true AND zero blocking failures):\n"
+                "- Perform a BLIND PARITY CHECK: side-by-side with the reference keyframes, could a discerning Instagram Reels editor tell ours apart as lower craft? Only set `indistinguishable_from_reference: true` if ours genuinely matches viral reference quality.\n"
+                "- ZERO TOLERANCE for letterboxing / unused black bars (must be full_9_16).\n"
+                "- ZERO TOLERANCE for garbled, repeated, or hallucinated Hindi/Punjabi/English lyrics.\n"
+                "- ZERO TOLERANCE for clipped, overlapping, crowded, or unreadable typography.\n"
+                "- Strictly grade motion/pacing energy, typography hierarchy, active-word highlight timing, color grading, and outro polish against `master_playbook`.\n"
+                "- If `indistinguishable_from_reference` is false, explain the exact visual gap and set `needs_code_edit: true` with concrete, surgical `code_edit_instructions` and allowlisted `target_files`.\n"
                 "- Suggest concrete safe JSON keys in `config_patch` (allowed keys ONLY: aspect_ratio_mode, cross_dissolve_sec, grain_strength, vignette_strength, glow_intensity, light_leak_opacity, scrim_opacity, font_size_scale, word_gap_em, active_word_scale, ken_burns_zoom, particle_count, outro_duration_sec, phrase_max_words, hook_micro_duration_sec).\n"
-                "- Set `needs_code_edit: true` ONLY if a real bug/layout flaw requires editing `.py` or `.tsx` (allowed target_files: agents/lyric_sync.py, agents/renderer.py, agents/creative_director.py, agents/hook_specialist.py, agents/metaphor_analyst.py, remotion/src/LyricReel.tsx, remotion/src/Root.tsx, remotion/src/types.ts).\n\n"
+                "- Allowed `target_files` ONLY: agents/lyric_sync.py, agents/renderer.py, agents/creative_director.py, agents/hook_specialist.py, agents/metaphor_analyst.py, remotion/src/LyricReel.tsx, remotion/src/Root.tsx, remotion/src/types.ts.\n\n"
                 "Return ONLY valid JSON:\n"
                 "{\n"
-                '  "score": 8.6,\n'
+                '  "score": 8.9,\n'
+                '  "indistinguishable_from_reference": false,\n'
+                '  "blind_parity_notes": "honest side-by-side reason why ours passes or fails blind parity",\n'
                 '  "dimension_scores": {\n'
-                '    "framing_full_9_16": 9.0,\n'
-                '    "lyric_accuracy_clarity": 8.6,\n'
-                '    "motion_pacing_energy": 8.5,\n'
-                '    "typography_legibility": 8.7,\n'
-                '    "benchmark_blended_polish": 8.4\n'
+                '    "framing_full_9_16": 9.8,\n'
+                '    "lyric_accuracy_clarity": 9.2,\n'
+                '    "motion_pacing_energy": 8.8,\n'
+                '    "typography_hierarchy_legibility": 9.0,\n'
+                '    "active_word_highlight_timing": 8.7,\n'
+                '    "color_grading_and_outro_polish": 8.9,\n'
+                '    "benchmark_blended_polish": 8.6\n'
                 "  },\n"
                 '  "clipped_or_overlapping_text": false,\n'
                 '  "letterbox_visible": false,\n'
@@ -589,9 +599,9 @@ def run_vision_critic(
                 '  "issues": [],\n'
                 '  "summary": "2-sentence brutally honest visual critique comparing against benchmarks",\n'
                 '  "config_patch": {},\n'
-                '  "needs_code_edit": false,\n'
-                '  "target_files": [],\n'
-                '  "code_edit_instructions": ""\n'
+                '  "needs_code_edit": true,\n'
+                '  "target_files": ["remotion/src/LyricReel.tsx"],\n'
+                '  "code_edit_instructions": "exact visual/timing/layout changes needed to reach >= 9.8 blind parity"\n'
                 "}"
             )
             contents = [prompt, *rendered_imgs, *ref_imgs]
@@ -602,18 +612,25 @@ def run_vision_critic(
                     llm_dims = parsed.get("dimension_scores") or {}
                     for k in det_dims:
                         if k in llm_dims:
-                            det_dims[k] = round(clamp(float(llm_dims[k]), 0.0, 10.0) * 0.72 + det_dims[k] * 0.28, 1)
+                            # Use Gemini Vision score directly so true >= 9.8 parity is reachable when zero-tolerance checks pass
+                            det_dims[k] = round(clamp(float(llm_dims[k]), 0.0, 10.0), 1)
                     score = round(sum(det_dims.values()) / len(det_dims), 1)
+                    blind_parity_checked = True
+                    indistinguishable_from_reference = parsed.get("indistinguishable_from_reference") is True
+
                     if parsed.get("clipped_or_overlapping_text") is True:
                         hard_failures.append("Vision Critic detected clipped or overlapping typography.")
                         penalties.append("TEXT_CLIP_OVERLAP_PENALTY (-2.0)")
+                        indistinguishable_from_reference = False
                     if parsed.get("letterbox_visible") is True and "letterbox" not in " ".join(hard_failures).lower():
                         hard_failures.append("Vision Critic detected visible letterboxing/black bars.")
                         penalties.append("LETTERBOX_VISIBLE_PENALTY (-2.5)")
                         config_patch["aspect_ratio_mode"] = "full_9_16"
+                        indistinguishable_from_reference = False
                     if parsed.get("garbled_or_repeated_lyrics") is True:
                         hard_failures.append("Vision Critic flagged garbled/repeated/hallucinated lyrics.")
                         penalties.append("GARBLED_LYRICS_PENALTY (-2.0)")
+                        indistinguishable_from_reference = False
 
                     penalties.extend(str(x) for x in (parsed.get("penalties") or []) if x)
                     issues.extend(str(x) for x in (parsed.get("issues") or []) if x)
@@ -621,12 +638,28 @@ def run_vision_critic(
                     config_patch = {**llm_patch, **config_patch}
                     if parsed.get("needs_code_edit") is True:
                         needs_code_edit = True
-                        for tf in (parsed.get("target_files") or []):
-                            if tf not in target_files:
-                                target_files.append(str(tf))
-                        code_edit_instructions = " ".join(
-                            x for x in (code_edit_instructions, str(parsed.get("code_edit_instructions") or "")) if x.strip()
-                        ).strip()
+                    for tf in (parsed.get("target_files") or []):
+                        if tf not in target_files:
+                            target_files.append(str(tf))
+                    code_edit_instructions = " ".join(
+                        x for x in (code_edit_instructions, str(parsed.get("code_edit_instructions") or "")) if x.strip()
+                    ).strip()
+
+                    parity_notes = str(parsed.get("blind_parity_notes") or "").strip()
+                    if not indistinguishable_from_reference:
+                        msg = f"Blind Parity Check FAILED: {parity_notes or 'Rendered Reel is distinguishable from reference benchmarks.'}"
+                        hard_failures.append(msg)
+                        penalties.append("BLIND_PARITY_FAILED")
+                        issues.append(msg)
+                        needs_code_edit = True
+                        if not target_files:
+                            target_files = ["remotion/src/LyricReel.tsx"]
+                        if not code_edit_instructions:
+                            code_edit_instructions = (
+                                "Elevate Remotion motion pacing, typography hierarchy, active-word highlight glow/timing, "
+                                "color grading, and outro polish to achieve indistinguishable viral reference parity."
+                            )
+
                     summary = str(parsed.get("summary") or summary).strip()
                     source = f"gemini_vision:{model}"
                     break
@@ -635,9 +668,22 @@ def run_vision_critic(
         except Exception as exc:  # noqa: BLE001
             print(f"[critic] Gemini Vision critic skipped ({exc}); using deterministic checks.")
 
+    if not blind_parity_checked:
+        indistinguishable_from_reference = False
+        msg = "Blind Parity Check did not run (Gemini Vision unavailable)."
+        hard_failures.append(msg)
+        penalties.append("BLIND_PARITY_UNAVAILABLE")
+        issues.append(msg)
+
     if hard_failures:
-        score = min(score, 8.1)
-    approved = (score >= target_score) and (not hard_failures)
+        non_parity_failures = [f for f in hard_failures if not f.startswith("Blind Parity Check")]
+        if non_parity_failures:
+            score = min(score, 8.1)
+            indistinguishable_from_reference = False
+        elif not indistinguishable_from_reference:
+            score = min(score, round(max(0.0, target_score - 0.1), 1))
+
+    approved = (score >= target_score) and (not hard_failures) and (indistinguishable_from_reference is True)
 
     # Backfill post-render checks dict for crisp report display
     post_checks = {
@@ -669,6 +715,14 @@ def run_vision_critic(
             "passed": streams_ok,
             "detail": f"{video.get('width')}x{video.get('height')} {video.get('video_codec')}/{video.get('audio_codec')} ({int(video.get('size_bytes') or 0)} bytes)",
         },
+        "blind_parity_check": {
+            "passed": indistinguishable_from_reference is True,
+            "detail": (
+                "indistinguishable_from_reference=True"
+                if indistinguishable_from_reference
+                else ("not run (Gemini unavailable)" if not blind_parity_checked else "indistinguishable_from_reference=False")
+            ),
+        },
         "word_sync_source": {
             "passed": str(lyrics_meta.get("source") or "").startswith("faster-whisper"),
             "detail": f"source={lyrics_meta.get('source', 'unknown')} ({lyrics_meta.get('word_count', 0)} words)",
@@ -678,13 +732,16 @@ def run_vision_critic(
 
     print(
         f"[critic] Vision attempt {attempt}: score={score}/10 (target>={target_score}) "
-        f"approved={approved} failures={len(hard_failures)} needs_code_edit={needs_code_edit} source={source}"
+        f"blind_parity={indistinguishable_from_reference} approved={approved} "
+        f"failures={len(hard_failures)} needs_code_edit={needs_code_edit} source={source}"
     )
     return {
         "attempt": attempt,
         "score": score,
         "target_score": target_score,
         "approved": approved,
+        "indistinguishable_from_reference": indistinguishable_from_reference,
+        "blind_parity_checked": blind_parity_checked,
         "dimension_scores": det_dims,
         "penalties": list(dict.fromkeys(penalties)),
         "issues": list(dict.fromkeys(issues)),
@@ -732,8 +789,14 @@ def generate_comparison_sheet(
     small_f = _font(16, bold=False)
 
     approved = bool(meta.get("approved"))
-    badge_color = (34, 197, 94) if approved else (239, 68, 68)
-    status_text = f"APPROVED ({meta.get('score')}/10)" if approved else f"NEEDS_REVIEW — Upload Blocked ({meta.get('score')}/10)"
+    finalized = bool(meta.get("finalized"))
+    badge_color = (34, 197, 94) if (approved or finalized) else (239, 68, 68)
+    if finalized:
+        status_text = f"FINALIZED — Parity ({meta.get('score')}/10)"
+    elif approved:
+        status_text = f"APPROVED ({meta.get('score')}/10)"
+    else:
+        status_text = f"NEEDS_REVIEW — Blocked ({meta.get('score')}/10)"
 
     draw.text((40, 26), "@lyrisongs Benchmark Comparison Sheet", font=title_f, fill=(248, 245, 238))
     draw.text(
@@ -826,7 +889,7 @@ def run_post_render_checks(
         out_frames_dir=Path("output/.tmp/reel_frames"),
         gemini_api_key="",
         attempt=1,
-        target_score=8.5,
+        target_score=9.8,
     )
 
 
@@ -840,13 +903,17 @@ def format_critic_report(
     vision_history: list[dict] | None = None,
     self_code_log: list[str] | None = None,
 ) -> str:
-    """Render a clean UTF-8 Critic report separating pre-render score, vision score, retries, and gate status."""
+    """Render a clean UTF-8 Critic report separating pre-render score, vision score, blind parity, retries, and gate status."""
     final = critic_history[-1] if critic_history else {}
     dims = final.get("dimension_scores") or {}
     gate_label = (
         "PUBLISHED"
         if instagram_uploaded
-        else ("APPROVED (dry_run/no creds)" if (post_render or {}).get("approved") else "NEEDS_REVIEW — Upload Blocked")
+        else (
+            "APPROVED — Reference Parity (dry_run/no creds)"
+            if (post_render or {}).get("approved")
+            else "NEEDS_REVIEW — Upload Blocked"
+        )
     )
     lines = [
         "@lyrisongs Critic Review Report",
@@ -874,11 +941,12 @@ def format_critic_report(
             lines.append(f"  - {hf}")
 
     lines.append("")
-    lines.append("=== VISION CRITIC & POST-RENDER GATE (TARGET >= 8.5/10) ===")
+    lines.append("=== VISION CRITIC & BLIND PARITY GATE (TARGET >= 9.8/10) ===")
     if not post_render:
         lines.append("Status: PENDING (not rendered yet)")
     else:
         lines.append(f"Final Vision Score: {post_render.get('score')}/10 ({post_render.get('source')})")
+        lines.append(f"Blind Parity (indistinguishable_from_reference): {post_render.get('indistinguishable_from_reference')}")
         lines.append(f"Final Approved: {post_render.get('approved')}")
         vdims = post_render.get("dimension_scores") or {}
         if vdims:
@@ -901,7 +969,11 @@ def format_critic_report(
         lines.append("")
         lines.append("Vision Retry History (Before / After):")
         for vh in vision_history:
-            lines.append(f"  - Render Attempt {vh.get('attempt')}: {vh.get('score')}/10 approved={vh.get('approved')} ({vh.get('source')})")
+            lines.append(
+                f"  - Render Attempt {vh.get('attempt')}: {vh.get('score')}/10 "
+                f"blind_parity={vh.get('indistinguishable_from_reference')} "
+                f"approved={vh.get('approved')} ({vh.get('source')})"
+            )
 
     if self_code_log:
         lines.append("")

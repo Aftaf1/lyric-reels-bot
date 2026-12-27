@@ -378,7 +378,7 @@ def run(
     playbook["synthesized_at_utc"] = datetime.now(timezone.utc).isoformat()
     playbook["source_count"] = len(ref_entries)
     playbook["default_aspect_ratio_mode"] = "full_9_16"
-    playbook["target_score_threshold"] = 8.5
+    playbook["target_score_threshold"] = 9.8
     playbook["technical_stats"] = tech_stats
     playbook["references_analyzed"] = [
         {k: v for k, v in r.items() if k != "keyframes"} for r in ref_entries

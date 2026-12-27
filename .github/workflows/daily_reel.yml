@@ -2,7 +2,8 @@ name: Daily Lyric Reel
 
 on:
   schedule:
-    - cron: '0 13 * * *' # 13:00 UTC (18:30 IST)
+    - cron: '0 13 * * *'   # 13:00 UTC (18:30 IST) — daily publish (when finalized) & reference sync
+    - cron: '0 */2 * * *'  # Every 2 hours — bootcamp loop until data/pipeline_state.json finalized=true
   workflow_dispatch:
     inputs:
       dry_run:
@@ -14,6 +15,10 @@ on:
 permissions:
   contents: write
   pull-requests: write
+
+concurrency:
+  group: lyric-reels-pipeline
+  cancel-in-progress: false
 
 env:
   PYTHONUTF8: '1'
@@ -28,38 +33,71 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Determine run mode & check bootcamp finalization gate
+        id: gate
+        run: |
+          if [ "${{ github.event.schedule }}" = "0 */2 * * *" ]; then
+            RUN_MODE="bootcamp"
+          elif [ "${{ github.event.schedule }}" = "0 13 * * *" ]; then
+            RUN_MODE="daily"
+          else
+            RUN_MODE="manual"
+          fi
+          FINALIZED=$(python3 -c "import json, pathlib; p=pathlib.Path('data/pipeline_state.json'); d=json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}; print('true' if d.get('finalized') is True else 'false')")
+          echo "run_mode=${RUN_MODE}" >> "$GITHUB_OUTPUT"
+          echo "finalized=${FINALIZED}" >> "$GITHUB_OUTPUT"
+          if [ "$RUN_MODE" = "bootcamp" ] && [ "$FINALIZED" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Bootcamp skipped: data/pipeline_state.json already has finalized=true."
+            {
+              echo "## @lyrisongs Bootcamp — Skipped"
+              echo ""
+              echo "\`data/pipeline_state.json\` already has \`finalized: true\` — exiting immediately."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Proceeding: run_mode=${RUN_MODE}, finalized=${FINALIZED}"
+          fi
+
       - name: Set up Node.js (Remotion & yt-dlp JS runtime)
+        if: ${{ steps.gate.outputs.skip != 'true' }}
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
       - name: Set up Python 3.11
+        if: ${{ steps.gate.outputs.skip != 'true' }}
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: 'pip'
 
       - name: Install FFmpeg, audio/font & Chromium deps for Remotion
+        if: ${{ steps.gate.outputs.skip != 'true' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg libsndfile1 fonts-dejavu-core libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || \
             sudo apt-get install -y ffmpeg libsndfile1 fonts-dejavu-core libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
 
       - name: Install Python dependencies (incl. faster-whisper & gdown)
+        if: ${{ steps.gate.outputs.skip != 'true' }}
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Upgrade yt-dlp to latest (with EJS extras)
+        if: ${{ steps.gate.outputs.skip != 'true' }}
         run: |
           node --version
           pip install -U "yt-dlp[default]"
 
       - name: Install Remotion dependencies
+        if: ${{ steps.gate.outputs.skip != 'true' }}
         working-directory: remotion
         run: npm install --no-audit --no-fund
 
-      - name: Run @lyrisongs self-coding multi-agent pipeline
+      - name: Run @lyrisongs Two-Phase multi-agent pipeline
+        if: ${{ steps.gate.outputs.skip != 'true' }}
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -69,10 +107,12 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           WHISPER_MODEL: 'base'
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || 'false' }}
+          RUN_MODE: ${{ steps.gate.outputs.run_mode }}
+          DRY_RUN: ${{ steps.gate.outputs.run_mode == 'bootcamp' && 'true' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || 'false') }}
         run: python main.py
 
       - name: Upload rendered Reel
+        if: ${{ steps.gate.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           path: output/reel.mp4
@@ -81,7 +121,7 @@ jobs:
           retention-days: 7
 
       - name: Upload benchmark comparison sheet
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           path: output/comparison_sheet.jpg
@@ -90,7 +130,7 @@ jobs:
           retention-days: 7
 
       - name: Upload Reel caption
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           path: output/caption.txt
@@ -99,7 +139,7 @@ jobs:
           retention-days: 7
 
       - name: Upload Critic score report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           path: output/critic_report.txt
@@ -108,7 +148,7 @@ jobs:
           retention-days: 7
 
       - name: Upload word-level lyric timestamps
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           path: output/lyrics_timestamps.json
@@ -117,7 +157,7 @@ jobs:
           retention-days: 7
 
       - name: Upload self-improvement log
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           path: output/self_improve.json
@@ -125,23 +165,45 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Persist bot memory (analyzed refs, master playbook & history)
-        if: ${{ !cancelled() }}
+      - name: Persist bot memory, pipeline state (and winning bootcamp changes) to main
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' }}
         continue-on-error: true
         run: |
+          RUN_MODE="${{ steps.gate.outputs.run_mode }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json
+          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json data/pipeline_state.json
+
+          if [ "$RUN_MODE" = "bootcamp" ] && [ -f output/self_improve.json ]; then
+            FILES=$(python -c "import json; d=json.load(open('output/self_improve.json', encoding='utf-8')); fs=(['data/render_config.json'] if d.get('config_changed') else []) + (list(d.get('code_files_changed') or []) if d.get('improved') else []); print('\n'.join(dict.fromkeys(fs)))")
+            if [ -n "$FILES" ]; then
+              while IFS= read -r f; do
+                [ -n "$f" ] && [ -e "$f" ] && git add -- "$f"
+              done <<< "$FILES"
+            fi
+          fi
+
           if ! git diff --cached --quiet; then
-            git commit -m "chore: persist bot memory (refs, playbook, history) [skip ci]"
+            if [ "$RUN_MODE" = "bootcamp" ]; then
+              FINALIZED=$(python -c "import json; d=json.load(open('data/pipeline_state.json', encoding='utf-8')); print('true' if d.get('finalized') is True else 'false')")
+              ROUNDS=$(python -c "import json; d=json.load(open('data/pipeline_state.json', encoding='utf-8')); print(d.get('bootcamp_rounds', 0))")
+              if [ "$FINALIZED" = "true" ]; then
+                MSG="chore(bootcamp): FINALIZED reference parity reached (round ${ROUNDS}) [skip ci]"
+              else
+                MSG="chore(bootcamp): round ${ROUNDS} self-improve & state [skip ci]"
+              fi
+            else
+              MSG="chore: persist bot memory, state & playbook [skip ci]"
+            fi
+            git commit -m "$MSG"
             git pull --rebase --autostash origin main || true
             git push origin HEAD:main || true
           else
-            echo "No bot memory changes to commit."
+            echo "No bot memory or state changes to commit."
           fi
 
-      - name: Propose winning self-improvements on self-improve branch/PR
-        if: ${{ !cancelled() }}
+      - name: Propose winning self-improvements on self-improve branch/PR (daily/manual)
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' && steps.gate.outputs.run_mode != 'bootcamp' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

@@ -9,10 +9,11 @@ Pipeline:
       -> creative_director (blends master_playbook + render_config + history)
       -> critic (pre-render plan score; up to 2 retry rounds if < 8.0)
       -> renderer.master_audio + lyric_sync (Faster-Whisper word-level sync)
-      -> Render + Vision Critic + Auto-Tune / Self-Coder retry loop (max 3 render attempts, target >= 8.5)
-      -> comparison_sheet.jpg + $GITHUB_STEP_SUMMARY
-      -> Hard Instagram Publish Gate (strictly blocked unless DRY_RUN=false, IG creds set,
-         pre-render approved, AND Vision Critic approved >= 8.5 with zero hard failures)
+      -> Render + Vision Critic + Blind Parity + Auto-Tune / Self-Coder retry loop (target >= 9.8)
+      -> comparison_sheet.jpg + data/pipeline_state.json + $GITHUB_STEP_SUMMARY
+      -> Hard Instagram Publish Gate (strictly blocked unless pipeline_state.finalized=true,
+         DRY_RUN=false, IG creds set, pre-render approved, AND Vision Critic approved >= 9.8
+         with indistinguishable_from_reference=true and zero hard failures)
 """
 
 from __future__ import annotations
@@ -44,7 +45,8 @@ from agents.utils import env_bool, load_json, save_json, write_utf8_text
 
 MAX_CRITIC_RETRIES = 2
 MAX_VISION_RETRIES = 2
-VISION_TARGET_SCORE = 8.5
+VISION_TARGET_SCORE = 9.8
+PIPELINE_STATE_PATH = Path("data/pipeline_state.json")
 
 
 def upload_to_instagram_reel(
@@ -169,26 +171,32 @@ def _write_github_step_summary(
     gate_reason: str,
     dry_run: bool,
     ig_uploaded: bool,
+    run_mode: str = "manual",
+    pipeline_state: dict[str, Any] | None = None,
 ) -> None:
     summary_file = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
     if not summary_file:
         return
 
+    state = pipeline_state or {}
     first_score = vision_history[0].get("score") if vision_history else "n/a"
     final_score = best_vision.get("score", "n/a")
+    parity_ok = bool(best_vision.get("indistinguishable_from_reference"))
     traits = master_playbook.get("synthesized_traits") or {}
     pacing = traits.get("pacing") or {}
     typo = traits.get("typography_hierarchy") or {}
     texture = traits.get("film_texture") or {}
 
     lines = [
-        f"## @lyrisongs Daily Reel — {gate_status}",
+        f"## @lyrisongs — {gate_status}",
         "",
+        f"- **Run Mode:** `{run_mode}` | **Pipeline State:** `finalized={state.get('finalized', False)}`, `best_score={state.get('best_score', 0.0)}`, `bootcamp_rounds={state.get('bootcamp_rounds', 0)}`",
         f"- **Track:** {track_info.get('title')} — {track_info.get('artist')} ({track_info.get('language')})",
         f"- **Publish Gate:** `{gate_status}` ({gate_reason})",
         f"- **DRY_RUN:** `{dry_run}` | **Instagram Uploaded:** `{ig_uploaded}`",
         f"- **Pre-Render Plan Score:** `{plan_score}/10` (threshold `>= 8.0`)",
         f"- **Vision Critic Score (Before → Best):** `{first_score}/10` → **`{final_score}/10`** (threshold `>= {VISION_TARGET_SCORE}`)",
+        f"- **Blind Parity (`indistinguishable_from_reference`):** `{parity_ok}`",
         f"- **Reference Videos Synthesized:** `{master_playbook.get('source_count', 0)}` (`{master_playbook.get('synthesis_source', 'baseline')}`)",
         "",
         "### Synthesized Traits Used (`data/master_playbook.json`)",
@@ -198,13 +206,14 @@ def _write_github_step_summary(
         f"- **Film Texture:** grain `{texture.get('grain_strength', 'n/a')}`, light-leak `{texture.get('light_leak_opacity', 'n/a')}`, vignette `{texture.get('vignette_strength', 'n/a')}`",
         "",
         "### Render & Vision Retry History",
-        "| Attempt | Score | Approved | Source | Hard Failures |",
-        "| --- | --- | --- | --- | --- |",
+        "| Attempt | Score | Blind Parity | Approved | Source | Hard Failures |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for vh in vision_history:
         hf_count = len(vh.get("hard_failures") or [])
         lines.append(
-            f"| {vh.get('attempt')} | {vh.get('score')}/10 | `{vh.get('approved')}` | `{vh.get('source')}` | {hf_count} |"
+            f"| {vh.get('attempt')} | {vh.get('score')}/10 | `{vh.get('indistinguishable_from_reference', False)}` | "
+            f"`{vh.get('approved')}` | `{vh.get('source')}` | {hf_count} |"
         )
 
     if best_vision.get("failures"):
@@ -220,7 +229,7 @@ def _write_github_step_summary(
             lines.append(f"- {entry}")
 
     lines.append("")
-    lines.append("_Review artifacts attached: `reel.mp4`, `comparison_sheet.jpg`, `caption.txt`, `critic_report.txt`, `lyrics_timestamps.json`._")
+    lines.append("_Review artifacts attached: `reel.mp4`, `comparison_sheet.jpg`, `caption.txt`, `critic_report.txt`, `lyrics_timestamps.json`, `self_improve.json`._")
     lines.append("")
 
     with Path(summary_file).open("a", encoding="utf-8", newline="\n") as fh:
@@ -232,12 +241,28 @@ def main() -> int:
     load_dotenv()
     repo_root = Path(__file__).resolve().parent
 
+    run_mode = os.getenv("RUN_MODE", "manual").strip().lower() or "manual"
+    if run_mode not in {"bootcamp", "daily", "manual"}:
+        run_mode = "manual"
+
+    pipeline_state = load_json(
+        PIPELINE_STATE_PATH,
+        default={"finalized": False, "best_score": 0.0, "bootcamp_rounds": 0},
+    ) or {"finalized": False, "best_score": 0.0, "bootcamp_rounds": 0}
+    if run_mode == "bootcamp" and pipeline_state.get("finalized") is True:
+        print("[main] data/pipeline_state.json already finalized=true — exiting bootcamp run immediately.")
+        summary_file = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+        if summary_file:
+            with Path(summary_file).open("a", encoding="utf-8", newline="\n") as fh:
+                fh.write("## @lyrisongs Bootcamp — Skipped\n\n`data/pipeline_state.json` already has `finalized: true`.\n")
+        return 0
+
     cf_account_id = os.getenv("CF_ACCOUNT_ID", "").strip()
     cf_api_token = os.getenv("CF_API_TOKEN", "").strip()
     gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
     yt_cookies = os.getenv("YT_COOKIES", "")
     ref_drive_folder_url = os.getenv("REF_DRIVE_FOLDER_URL", "").strip()
-    dry_run = env_bool("DRY_RUN", default=True)
+    dry_run = True if run_mode == "bootcamp" else env_bool("DRY_RUN", default=True)
     ig_user_id = os.getenv("IG_USER_ID", "").strip()
     ig_access_token = os.getenv("IG_ACCESS_TOKEN", "").strip()
     ig_api_version = os.getenv("IG_API_VERSION", "v27.0").strip() or "v27.0"
@@ -265,7 +290,10 @@ def main() -> int:
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
     print(
-        f"[main] @lyrisongs Self-Coding pipeline starting | dry_run={dry_run} "
+        f"[main] @lyrisongs Two-Phase pipeline starting | mode={run_mode} "
+        f"finalized={pipeline_state.get('finalized', False)} "
+        f"bootcamp_rounds={pipeline_state.get('bootcamp_rounds', 0)} "
+        f"dry_run={dry_run} "
         f"gemini={'set' if gemini_api_key else 'unset'} "
         f"cloudflare={'set' if (cf_account_id and cf_api_token) else 'unset'} "
         f"yt_cookies={'set' if yt_cookies.strip() else 'unset'} "
@@ -612,8 +640,43 @@ def main() -> int:
         best_render_result.setdefault("video", {})["path"] = str(output_video)
         best_render_result["props_path"] = str(props_path)
 
+        vision_gate_ok = (
+            bool(best_vision.get("approved"))
+            and float(best_vision.get("score") or 0.0) >= VISION_TARGET_SCORE
+            and (best_vision.get("indistinguishable_from_reference") is True)
+            and not (best_vision.get("hard_failures") or [])
+        )
+
+        # Update Two-Phase pipeline state (`data/pipeline_state.json`)
+        prev_best_score = float(pipeline_state.get("best_score") or 0.0)
+        curr_score = float(best_vision.get("score") or 0.0)
+        pipeline_state["best_score"] = round(max(prev_best_score, curr_score), 1)
+        pipeline_state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
+        pipeline_state["last_run_mode"] = run_mode
+        pipeline_state["last_blind_parity"] = bool(best_vision.get("indistinguishable_from_reference"))
+        newly_finalized = False
+        if run_mode == "bootcamp":
+            pipeline_state["bootcamp_rounds"] = int(pipeline_state.get("bootcamp_rounds") or 0) + 1
+            if vision_gate_ok and not pipeline_state.get("finalized"):
+                pipeline_state["finalized"] = True
+                pipeline_state["finalized_at_utc"] = datetime.now(timezone.utc).isoformat()
+                newly_finalized = True
+        elif "bootcamp_rounds" not in pipeline_state:
+            pipeline_state["bootcamp_rounds"] = 0
+        if "finalized" not in pipeline_state:
+            pipeline_state["finalized"] = False
+        save_json(PIPELINE_STATE_PATH, pipeline_state)
+        print(
+            f"[main] Updated {PIPELINE_STATE_PATH}: finalized={pipeline_state['finalized']} "
+            f"best_score={pipeline_state['best_score']} bootcamp_rounds={pipeline_state['bootcamp_rounds']}"
+        )
+
         config_diff = {k: v for k, v in winning_render_config.items() if initial_render_config.get(k) != v}
         self_improve_payload = {
+            "run_mode": run_mode,
+            "finalized": bool(pipeline_state.get("finalized")),
+            "newly_finalized": newly_finalized,
+            "bootcamp_rounds": int(pipeline_state.get("bootcamp_rounds") or 0),
             "improved": bool(config_diff or winning_code_files),
             "config_changed": bool(config_diff),
             "config_diff": config_diff,
@@ -621,7 +684,8 @@ def main() -> int:
             "before_score": vision_history[0].get("score") if vision_history else None,
             "after_score": best_vision.get("score"),
             "best_attempt": best.get("attempt"),
-            "approved": bool(best_vision.get("approved")),
+            "indistinguishable_from_reference": bool(best_vision.get("indistinguishable_from_reference")),
+            "approved": bool(vision_gate_ok),
             "log": self_code_log,
         }
         save_json(self_improve_path, self_improve_payload)
@@ -637,26 +701,42 @@ def main() -> int:
                 "aspect_ratio_mode": creative_plan.get("aspect_ratio_mode", "full_9_16"),
                 "ref_count": int(master_playbook.get("source_count") or 0),
                 "score": best_vision.get("score"),
-                "approved": bool(best_vision.get("approved")),
+                "approved": bool(vision_gate_ok),
+                "finalized": bool(newly_finalized),
             },
         )
 
-        # Hard Instagram Publish Gate
+        # Hard Two-Phase Instagram Publish Gate
         ig_uploaded = False
         ig_result = None
         full_caption = f"{hook_plan.get('caption', '')}\n\n{' '.join(hook_plan.get('hashtags') or [])}".strip()
 
-        vision_gate_ok = (
-            bool(best_vision.get("approved"))
-            and float(best_vision.get("score") or 0.0) >= VISION_TARGET_SCORE
-            and not (best_vision.get("hard_failures") or [])
-        )
-
-        if not vision_gate_ok:
+        if run_mode == "bootcamp":
+            if newly_finalized or (pipeline_state.get("finalized") and vision_gate_ok):
+                gate_status = "FINALIZED — Reference Parity Reached"
+                gate_reason = (
+                    f"Bootcamp round {pipeline_state['bootcamp_rounds']} hit {best_vision.get('score')}/10 "
+                    "with indistinguishable_from_reference=True (DRY_RUN enforced in bootcamp)"
+                )
+            else:
+                gate_status = "NEEDS_REVIEW — Upload Blocked"
+                gate_reason = (
+                    f"Bootcamp round {pipeline_state['bootcamp_rounds']}: score={best_vision.get('score')}/10 "
+                    f"(need >= {VISION_TARGET_SCORE}), blind_parity={best_vision.get('indistinguishable_from_reference')}"
+                )
+            print(f"[bootcamp] {gate_status}: {gate_reason}")
+        elif not pipeline_state.get("finalized"):
             gate_status = "NEEDS_REVIEW — Upload Blocked"
             gate_reason = (
-                f"Vision Critic score={best_vision.get('score')}/10 (need >= {VISION_TARGET_SCORE}) "
-                f"or hard failures={best_vision.get('hard_failures')}"
+                "data/pipeline_state.json has finalized=false (bootcamp has not yet reached >= 9.8 blind parity)"
+            )
+            print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
+        elif not vision_gate_ok:
+            gate_status = "NEEDS_REVIEW — Upload Blocked"
+            gate_reason = (
+                f"Vision Critic score={best_vision.get('score')}/10 (need >= {VISION_TARGET_SCORE}), "
+                f"blind_parity={best_vision.get('indistinguishable_from_reference')}, "
+                f"hard failures={best_vision.get('hard_failures')}"
             )
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
         elif not critic_result.get("approved"):
@@ -665,11 +745,17 @@ def main() -> int:
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
         elif dry_run:
             gate_status = "APPROVED (DRY_RUN)"
-            gate_reason = f"DRY_RUN=true; Vision score={best_vision.get('score')}/10 passed gate"
+            gate_reason = (
+                f"DRY_RUN=true; finalized=true & Vision score={best_vision.get('score')}/10 "
+                "with blind_parity=True passed gate"
+            )
             print(f"[instagram] {gate_status} — skipping upload. Artifact ready at {output_video}.")
         elif not ig_user_id or not ig_access_token:
             gate_status = "APPROVED (No IG Creds)"
-            gate_reason = f"IG credentials unset; Vision score={best_vision.get('score')}/10 passed gate"
+            gate_reason = (
+                f"IG credentials unset; finalized=true & Vision score={best_vision.get('score')}/10 "
+                "with blind_parity=True passed gate"
+            )
             print(f"[instagram] {gate_status} — skipping upload. Artifact ready at {output_video}.")
         else:
             ig_result = upload_to_instagram_reel(
@@ -682,7 +768,10 @@ def main() -> int:
             )
             ig_uploaded = True
             gate_status = "PUBLISHED"
-            gate_reason = f"Passed all gates ({best_vision.get('score')}/10) and published to Instagram"
+            gate_reason = (
+                f"Passed all gates ({best_vision.get('score')}/10, blind_parity=True, finalized=True) "
+                "and published to Instagram"
+            )
 
         # Save final UTF-8 report
         write_utf8_text(
@@ -702,6 +791,8 @@ def main() -> int:
 
         summary_payload = {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "run_mode": run_mode,
+            "pipeline_state": pipeline_state,
             "dry_run": dry_run,
             "gate_status": gate_status,
             "gate_reason": gate_reason,
@@ -736,12 +827,15 @@ def main() -> int:
             gate_reason=gate_reason,
             dry_run=dry_run,
             ig_uploaded=ig_uploaded,
+            run_mode=run_mode,
+            pipeline_state=pipeline_state,
         )
 
         if not skip_history_update:
             history.setdefault("reels", []).append(
                 {
                     "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "run_mode": run_mode,
                     "song_title": track_info["title"],
                     "artist": track_info["artist"],
                     "song_key": track_info["song_key"],
@@ -754,8 +848,9 @@ def main() -> int:
                     "branding_mode": creative_plan["branding_mode"],
                     "critic_score": critic_result["score"],
                     "vision_score": best_vision.get("score"),
-                    "approved": bool(best_vision.get("approved") and critic_result.get("approved")),
-                    "post_render_passed": bool(best_vision.get("approved")),
+                    "blind_parity": bool(best_vision.get("indistinguishable_from_reference")),
+                    "approved": bool(vision_gate_ok and critic_result.get("approved")),
+                    "post_render_passed": bool(vision_gate_ok),
                     "dry_run": dry_run,
                     "instagram_uploaded": ig_uploaded,
                     "gate_status": gate_status,

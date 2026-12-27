@@ -204,7 +204,7 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
 
     out_tmpl = str(tmp_dir / f"full_track_{idx}.%(ext)s")
     base_opts: dict[str, Any] = {
-        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "format": "bestaudio*/best",
         "outtmpl": out_tmpl,
         "noplaylist": True,
         "quiet": True,
@@ -216,7 +216,30 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
     attempts: list[tuple[str, dict[str, Any]]] = []
     with temporary_cookie_file(yt_cookies, tmp_dir) as cookie_path:
         if cookie_path:
-            attempts.append(("cookies", {"cookiefile": str(cookie_path)}))
+            cf = str(cookie_path)
+            attempts.append(("cookies:bestaudio*/best", {"cookiefile": cf, "format": "bestaudio*/best"}))
+            attempts.append(
+                (
+                    "cookies:web_safari,mweb,default",
+                    {
+                        "cookiefile": cf,
+                        "format": "ba/b",
+                        "ignoreconfig": True,
+                        "extractor_args": {"youtube": {"player_client": ["web_safari", "mweb", "default"]}},
+                    },
+                )
+            )
+            attempts.append(
+                (
+                    "cookies:auto_format",
+                    {
+                        "cookiefile": cf,
+                        "format": None,
+                        "ignoreconfig": True,
+                        "extractor_args": {"youtube": {"player_client": ["web_safari", "mweb", "default"]}},
+                    },
+                )
+            )
         attempts.append(
             (
                 "no_cookies:android,ios,web_safari",
@@ -238,6 +261,8 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
             for stale in tmp_dir.glob(f"full_track_{idx}.*"):
                 stale.unlink(missing_ok=True)
             ydl_opts = {**base_opts, **extra_opts}
+            if extra_opts.get("format") is None and "format" in extra_opts:
+                ydl_opts.pop("format", None)
             try:
                 print(f"[trend_scout] Attempting yt-dlp strategy '{label}'...")
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -250,9 +275,12 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
                 break
             except Exception as exc:  # noqa: BLE001
                 err_msg = str(exc)
+                low_err = err_msg.lower()
                 attempt_errors.append(f"{label}: {err_msg}")
-                if "the page needs to be reloaded" in err_msg.lower():
-                    print(f"[trend_scout] Strategy '{label}' hit 'The page needs to be reloaded'; trying cookieless fallback...")
+                if "requested format is not available" in low_err:
+                    print(f"[trend_scout] Strategy '{label}' hit 'Requested format is not available'; trying next fallback...")
+                elif "the page needs to be reloaded" in low_err:
+                    print(f"[trend_scout] Strategy '{label}' hit 'The page needs to be reloaded'; trying next fallback...")
                 else:
                     print(f"[trend_scout] Strategy '{label}' failed: {err_msg}")
         else:

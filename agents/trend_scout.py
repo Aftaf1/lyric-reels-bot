@@ -194,13 +194,74 @@ def _pick_candidates(
     return fresh_pool[:3]
 
 
+def _build_ejs_opts(yt_dlp: Any) -> dict[str, Any]:
+    """Return yt-dlp EJS JS-runtime options supported by the installed version."""
+    opts: dict[str, Any] = {}
+    supported_dests: set[str] | None = None
+    try:
+        parser = yt_dlp.options.create_parser()
+        supported_dests = {
+            opt.dest for group in getattr(parser, "option_groups", []) for opt in getattr(group, "option_list", [])
+        }
+        supported_dests.update(opt.dest for opt in getattr(parser, "option_list", []))
+    except Exception:  # noqa: BLE001
+        supported_dests = None
+
+    if supported_dests is None or "js_runtimes" in supported_dests:
+        if shutil.which("node"):
+            opts["js_runtimes"] = {"node": {}}
+        elif shutil.which("deno"):
+            opts["js_runtimes"] = {"deno": {}}
+    if supported_dests is None or "remote_components" in supported_dests:
+        opts["remote_components"] = ["ejs:github"]
+    return opts
+
+
+def _log_available_formats(yt_dlp: Any, target: str, ydl_opts: dict[str, Any], label: str) -> None:
+    """Inspect and log format counts when YouTube reports 'Requested format is not available'."""
+    diag_opts = {
+        **ydl_opts,
+        "skip_download": True,
+        "ignore_no_formats_error": True,
+        "no_warnings": False,
+        "quiet": True,
+    }
+    diag_opts.pop("format", None)
+    try:
+        with yt_dlp.YoutubeDL(diag_opts) as diag_ydl:
+            meta = diag_ydl.extract_info(target, download=False)
+            if meta and "entries" in meta:
+                entries = [e for e in meta["entries"] if e]
+                meta = entries[0] if entries else None
+        formats = (meta or {}).get("formats") or []
+        audio_only = [f for f in formats if f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")]
+        media = [f for f in formats if f.get("acodec") not in (None, "none") or f.get("vcodec") not in (None, "none")]
+        image_only = [f for f in formats if f.get("ext") in {"mhtml", "jpg", "webp"} or (f.get("vcodec") == "none" and f.get("acodec") == "none")]
+        sample = [
+            f"{f.get('format_id')}:{f.get('ext')}(v={f.get('vcodec')},a={f.get('acodec')})"
+            for f in formats[:10]
+        ]
+        print(
+            f"[trend_scout] Format diag for '{label}': total={len(formats)}, "
+            f"media={len(media)}, audio_only={len(audio_only)}, image_or_none={len(image_only)}, "
+            f"sample={sample}"
+        )
+    except Exception as diag_exc:  # noqa: BLE001
+        print(f"[trend_scout] Format diag failed for '{label}': {diag_exc}")
+
+
 def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -> dict:
     import yt_dlp
 
+    title = str(candidate.get("title") or "").strip()
+    artist = str(candidate.get("artist") or "").strip()
     target = str(candidate.get("direct_url") or "").strip()
     if not target:
-        query = str(candidate.get("search_query") or f"{candidate['title']} {candidate.get('artist', '')} audio").strip()
+        query = str(candidate.get("search_query") or f"{title} {artist} audio").strip()
         target = f"ytsearch1:{query}"
+
+    sc_terms = f"{title} {artist}".strip() if (title and not title.startswith("http") and title != "Selected Track") else str(candidate.get("search_query") or "").strip()
+    sc_target = f"scsearch1:{sc_terms}" if sc_terms and not sc_terms.startswith("http") else ""
 
     out_tmpl = str(tmp_dir / f"full_track_{idx}.%(ext)s")
     base_opts: dict[str, Any] = {
@@ -212,51 +273,83 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
         "retries": 3,
         "socket_timeout": 30,
     }
+    ejs_opts = _build_ejs_opts(yt_dlp)
+    if ejs_opts:
+        print(f"[trend_scout] Enabled yt-dlp EJS options: {ejs_opts}")
 
-    attempts: list[tuple[str, dict[str, Any]]] = []
+    attempts: list[tuple[str, str, dict[str, Any]]] = []
     with temporary_cookie_file(yt_cookies, tmp_dir) as cookie_path:
         if cookie_path:
             cf = str(cookie_path)
-            attempts.append(("cookies:bestaudio*/best", {"cookiefile": cf, "format": "bestaudio*/best"}))
+            attempts.append(("cookies:bestaudio*/best", target, {"cookiefile": cf, "format": "bestaudio*/best", **ejs_opts}))
+            attempts.append(
+                (
+                    "cookies:tv,android_vr",
+                    target,
+                    {
+                        "cookiefile": cf,
+                        "format": "bestaudio*/best",
+                        "ignoreconfig": True,
+                        "extractor_args": {"youtube": {"player_client": ["tv", "android_vr"]}},
+                        **ejs_opts,
+                    },
+                )
+            )
             attempts.append(
                 (
                     "cookies:web_safari,mweb,default",
+                    target,
                     {
                         "cookiefile": cf,
                         "format": "ba/b",
                         "ignoreconfig": True,
                         "extractor_args": {"youtube": {"player_client": ["web_safari", "mweb", "default"]}},
+                        **ejs_opts,
                     },
                 )
             )
             attempts.append(
                 (
                     "cookies:auto_format",
+                    target,
                     {
                         "cookiefile": cf,
                         "format": None,
                         "ignoreconfig": True,
                         "extractor_args": {"youtube": {"player_client": ["web_safari", "mweb", "default"]}},
+                        **ejs_opts,
                     },
                 )
             )
         attempts.append(
             (
                 "no_cookies:android,ios,web_safari",
-                {"extractor_args": {"youtube": {"player_client": ["android", "ios", "web_safari"]}}},
+                target,
+                {"extractor_args": {"youtube": {"player_client": ["android", "ios", "web_safari"]}}, **ejs_opts},
             )
         )
         attempts.append(
             (
                 "no_cookies:tv_embedded,mweb",
-                {"extractor_args": {"youtube": {"player_client": ["tv_embedded", "mweb"]}}},
+                target,
+                {"extractor_args": {"youtube": {"player_client": ["tv_embedded", "mweb"]}}, **ejs_opts},
             )
         )
+        if sc_target:
+            attempts.append(
+                (
+                    "soundcloud:scsearch1",
+                    sc_target,
+                    {"format": "bestaudio*/best"},
+                )
+            )
 
-        print(f"[trend_scout] Downloading candidate track: {candidate.get('title')} — {candidate.get('artist')} ({target})")
+        print(f"[trend_scout] Downloading candidate track: {title or candidate.get('title')} — {artist or candidate.get('artist')} ({target})")
         info = None
+        used_label = ""
+        used_target = target
         attempt_errors: list[str] = []
-        for label, extra_opts in attempts:
+        for label, attempt_target, extra_opts in attempts:
             # Clear partial leftovers from any failed prior attempt
             for stale in tmp_dir.glob(f"full_track_{idx}.*"):
                 stale.unlink(missing_ok=True)
@@ -266,12 +359,14 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
             try:
                 print(f"[trend_scout] Attempting yt-dlp strategy '{label}'...")
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(target, download=True)
+                    info = ydl.extract_info(attempt_target, download=True)
                     if info and "entries" in info:
                         entries = [e for e in info["entries"] if e]
                         if not entries:
-                            raise RuntimeError(f"No YouTube results found for {target}")
+                            raise RuntimeError(f"No results found for {attempt_target}")
                         info = entries[0]
+                used_label = label
+                used_target = attempt_target
                 break
             except Exception as exc:  # noqa: BLE001
                 err_msg = str(exc)
@@ -279,6 +374,8 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
                 attempt_errors.append(f"{label}: {err_msg}")
                 if "requested format is not available" in low_err:
                     print(f"[trend_scout] Strategy '{label}' hit 'Requested format is not available'; trying next fallback...")
+                    if label.startswith("cookies:"):
+                        _log_available_formats(yt_dlp, attempt_target, ydl_opts, label)
                 elif "the page needs to be reloaded" in low_err:
                     print(f"[trend_scout] Strategy '{label}' hit 'The page needs to be reloaded'; trying next fallback...")
                 else:
@@ -292,9 +389,12 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
     if not downloaded:
         raise RuntimeError(f"yt-dlp produced no valid audio file for {candidate.get('title')}")
 
+    platform = "soundcloud" if used_label.startswith("soundcloud:") else "youtube"
+    print(f"[trend_scout] Downloaded successfully via '{used_label}' ({platform}): {downloaded[0].name}")
     return {
         "full_audio_path": downloaded[0],
-        "youtube_url": (info or {}).get("webpage_url") or target,
+        "source_platform": platform,
+        "youtube_url": (info or {}).get("webpage_url") or used_target,
         "youtube_id": (info or {}).get("id") or "",
         "video_title": (info or {}).get("title") or candidate.get("title", ""),
         "full_duration_sec": float((info or {}).get("duration") or 0.0),

@@ -22,6 +22,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Node.js (JS runtime for yt-dlp)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
@@ -38,8 +43,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Upgrade yt-dlp to latest
-        run: pip install -U yt-dlp
+      - name: Upgrade yt-dlp to latest (with EJS extras)
+        run: |
+          node --version
+          pip install -U "yt-dlp[default]"
 
       - name: Run @lyrisongs multi-agent pipeline
         env:

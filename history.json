@@ -17,6 +17,24 @@
       "approved": true,
       "dry_run": true,
       "instagram_uploaded": false
+    },
+    {
+      "timestamp": "2026-12-27T11:57:30.781234+00:00",
+      "song_title": "Millionaire",
+      "artist": "Honey Singh",
+      "song_key": "millionaire::honey singh",
+      "language": "Punjabi",
+      "archetype_id": "crimson_graphic_novel_noir",
+      "original_concept": "A high-contrast descent into underground luxury where shadows cast by gritty concrete tunnels instantly ignite into blinding gold bullion, liquid chrome, and electric midnight neon as the flex intensifies.",
+      "palette_primary": "#D4AF37",
+      "aspect_ratio_mode": "letterbox_16_9",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.8,
+      "approved": true,
+      "post_render_passed": true,
+      "dry_run": true,
+      "instagram_uploaded": false
     }
   ]
 }

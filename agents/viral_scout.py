@@ -1,0 +1,737 @@
+"""Viral Reel Scout Agent with Strict 10/10 Reference Style Gate.
+
+Runs during the daily cron (before rendering) to discover fresh, unseen public
+Instagram lyric Reels, filter by engagement (when scraper metrics exist),
+enforce an exact 10/10 Gemini Vision style-similarity gate against
+`data/master_playbook.json` (built from `assets/references/`), merge genuinely
+stronger traits from passing Reels into `data/master_playbook.json`, persist
+evaluated URLs in `data/watchlist.json` (`seen_urls`), and trigger
+`agents/self_coder.py` when a passing Reel demonstrates a technique missing from
+`remotion/src/` or `agents/`.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import html as html_lib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from typing import Any, Optional
+from urllib.parse import unquote
+
+from PIL import Image
+import requests
+
+from agents import reference_synthesizer, self_coder
+from agents.utils import (
+    clamp,
+    extract_json_object,
+    gemini_generate_json,
+    gemini_model_candidates,
+    load_json,
+    make_gemini_client,
+    safe_slug,
+    save_json,
+    temporary_cookie_file,
+)
+
+DEFAULT_WATCHLIST: dict[str, Any] = {
+    "niche_queries": [
+        "hindi aesthetic lyric reel",
+        "punjabi lyrics reel",
+        "aesthetic song lyrics edits",
+    ],
+    "creator_handles": [],
+    "max_clips_per_run": 3,
+    "min_style_similarity": 10.0,
+    "min_engagement": {"likes": 10000, "views": 100000},
+    "seen_urls": [],
+}
+
+MAX_SEEN_URLS = 500
+REEL_URL_RE = re.compile(
+    r"https?://(?:www\.|m\.)?instagram\.com/(?:[A-Za-z0-9._]+/)?(?:reel|reels)/([A-Za-z0-9_-]{5,30})",
+    flags=re.IGNORECASE,
+)
+
+
+def normalize_reel_url(raw_url: str) -> str:
+    """Canonicalize any Instagram Reel URL to https://www.instagram.com/reel/<CODE>/."""
+    text = unquote(html_lib.unescape(str(raw_url or "").strip()))
+    match = REEL_URL_RE.search(text)
+    if not match:
+        return ""
+    code = match.group(1)
+    return f"https://www.instagram.com/reel/{code}/"
+
+
+def _to_int_metric(val: Any) -> Optional[int]:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        num = int(float(val))
+        return num if num >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _engagement_score(cand: dict[str, Any]) -> int:
+    views = _to_int_metric(cand.get("views")) or 0
+    likes = _to_int_metric(cand.get("likes")) or 0
+    comments = _to_int_metric(cand.get("comments")) or 0
+    return views + likes * 10 + comments * 20
+
+
+def _passes_engagement(cand: dict[str, Any], min_eng: dict[str, Any]) -> tuple[bool, str]:
+    """Enforce min_engagement whenever metrics are returned by the scraper API."""
+    min_likes = int(min_eng.get("likes") or 0)
+    min_views = int(min_eng.get("views") or 0)
+    likes = _to_int_metric(cand.get("likes"))
+    views = _to_int_metric(cand.get("views"))
+
+    if likes is None and views is None:
+        return True, "no_metrics_returned"
+
+    failures: list[str] = []
+    if likes is not None and min_likes > 0 and likes < min_likes:
+        failures.append(f"likes={likes}<{min_likes}")
+    if views is not None and min_views > 0 and views < min_views:
+        failures.append(f"views={views}<{min_views}")
+
+    if failures:
+        return False, ", ".join(failures)
+    return True, f"likes={likes if likes is not None else 'n/a'}, views={views if views is not None else 'n/a'}"
+
+
+def _discover_via_apify(
+    apify_token: str,
+    handles: list[str],
+    queries: list[str],
+    limit: int = 12,
+) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    headers = {"Authorization": f"Bearer {apify_token}", "Content-Type": "application/json"}
+
+    clean_handles = [h.strip().lstrip("@") for h in handles if h.strip().lstrip("@")]
+    if clean_handles:
+        try:
+            url = "https://api.apify.com/v2/acts/apify~instagram-reel-scraper/run-sync-get-dataset-items"
+            payload = {"username": clean_handles[:5], "resultsLimit": max(6, limit)}
+            resp = requests.post(url, headers=headers, json=payload, timeout=90)
+            if resp.status_code < 400:
+                items = resp.json() if isinstance(resp.json(), list) else []
+                for it in items:
+                    norm = normalize_reel_url(it.get("url") or (f"https://www.instagram.com/reel/{it.get('shortCode')}/" if it.get("shortCode") else ""))
+                    if not norm:
+                        continue
+                    candidates.append(
+                        {
+                            "url": norm,
+                            "source": "apify:reel_scraper",
+                            "likes": _to_int_metric(it.get("likesCount") or it.get("likes")),
+                            "views": _to_int_metric(it.get("videoViewCount") or it.get("videoPlayCount") or it.get("views")),
+                            "comments": _to_int_metric(it.get("commentsCount") or it.get("comments")),
+                            "caption": str(it.get("caption") or "")[:200],
+                        }
+                    )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[viral_scout] Apify handle scrape failed: {exc}")
+
+    # Hashtag discovery from niche queries
+    hashtags = []
+    for q in queries[:3]:
+        tag = re.sub(r"[^a-z0-9]", "", q.lower())
+        if tag and tag not in hashtags:
+            hashtags.append(tag[:30])
+    if hashtags:
+        try:
+            url = "https://api.apify.com/v2/acts/apify~instagram-hashtag-scraper/run-sync-get-dataset-items"
+            payload = {"hashtags": hashtags, "resultsType": "reels", "resultsLimit": max(6, limit)}
+            resp = requests.post(url, headers=headers, json=payload, timeout=90)
+            if resp.status_code < 400:
+                items = resp.json() if isinstance(resp.json(), list) else []
+                for it in items:
+                    norm = normalize_reel_url(it.get("url") or (f"https://www.instagram.com/reel/{it.get('shortCode')}/" if it.get("shortCode") else ""))
+                    if not norm:
+                        continue
+                    candidates.append(
+                        {
+                            "url": norm,
+                            "source": "apify:hashtag_scraper",
+                            "likes": _to_int_metric(it.get("likesCount") or it.get("likes")),
+                            "views": _to_int_metric(it.get("videoViewCount") or it.get("videoPlayCount") or it.get("views")),
+                            "comments": _to_int_metric(it.get("commentsCount") or it.get("comments")),
+                            "caption": str(it.get("caption") or "")[:200],
+                        }
+                    )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[viral_scout] Apify hashtag scrape failed: {exc}")
+
+    return candidates
+
+
+def _discover_via_scrapfly(
+    scrapfly_key: str,
+    handles: list[str],
+    queries: list[str],
+) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    targets: list[tuple[str, str]] = []
+    for h in handles[:3]:
+        clean = h.strip().lstrip("@")
+        if clean:
+            targets.append((f"https://www.instagram.com/{clean}/reels/", "scrapfly:profile"))
+    for q in queries[:3]:
+        search_url = f"https://duckduckgo.com/html/?q={requests.utils.quote(f'site:instagram.com/reel/ {q}')}"
+        targets.append((search_url, "scrapfly:search"))
+
+    for target_url, src in targets:
+        try:
+            resp = requests.get(
+                "https://api.scrapfly.io/scrape",
+                params={"key": scrapfly_key, "url": target_url, "render_js": "false"},
+                timeout=45,
+            )
+            if resp.status_code >= 400:
+                continue
+            body = str((resp.json().get("result") or {}).get("content") or "")
+            for match in REEL_URL_RE.finditer(body):
+                norm = f"https://www.instagram.com/reel/{match.group(1)}/"
+                candidates.append(
+                    {"url": norm, "source": src, "likes": None, "views": None, "comments": None, "caption": ""}
+                )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[viral_scout] Scrapfly request failed for {target_url}: {exc}")
+    return candidates
+
+
+def _discover_via_web_search(queries: list[str], gemini_api_key: str = "") -> list[dict[str, Any]]:
+    """Zero-cost fallback discovering public instagram.com/reel/ URLs via web search."""
+    candidates: list[dict[str, Any]] = []
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        )
+    }
+
+    for q in queries[:4]:
+        search_q = f"site:instagram.com/reel/ {q}"
+        try:
+            resp = requests.get(
+                "https://html.duckduckgo.com/html/",
+                params={"q": search_q},
+                headers=headers,
+                timeout=20,
+            )
+            if resp.status_code < 400 and resp.text:
+                decoded = unquote(html_lib.unescape(resp.text))
+                for match in REEL_URL_RE.finditer(decoded):
+                    norm = f"https://www.instagram.com/reel/{match.group(1)}/"
+                    candidates.append(
+                        {
+                            "url": norm,
+                            "source": "web_search:ddg",
+                            "likes": None,
+                            "views": None,
+                            "comments": None,
+                            "caption": "",
+                        }
+                    )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[viral_scout] Web search fallback failed for '{q}': {exc}")
+
+    # Optional Gemini Google Search grounding if DDG returned nothing
+    if not candidates and gemini_api_key:
+        try:
+            prompt = (
+                "Find fresh, popular public Instagram Reel URLs matching these lyric-reel queries: "
+                f"{queries[:3]}. Return ONLY valid JSON:\n"
+                '{"reels": [{"url": "https://www.instagram.com/reel/CODE/", "caption": "short note"}]}'
+            )
+            data, model = gemini_generate_json(gemini_api_key, prompt, enable_search=True)
+            for item in (data.get("reels") or []):
+                if not isinstance(item, dict):
+                    continue
+                norm = normalize_reel_url(str(item.get("url") or ""))
+                if norm:
+                    candidates.append(
+                        {
+                            "url": norm,
+                            "source": f"gemini_search:{model}",
+                            "likes": None,
+                            "views": None,
+                            "comments": None,
+                            "caption": str(item.get("caption") or "")[:200],
+                        }
+                    )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[viral_scout] Gemini grounded search skipped: {exc}")
+
+    return candidates
+
+
+def _dedupe_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_url: dict[str, dict[str, Any]] = {}
+    for c in candidates:
+        norm = normalize_reel_url(str(c.get("url") or ""))
+        if not norm:
+            continue
+        prev = by_url.get(norm)
+        if prev is None or _engagement_score(c) > _engagement_score(prev):
+            by_url[norm] = {**c, "url": norm}
+    ranked = sorted(by_url.values(), key=_engagement_score, reverse=True)
+    return ranked
+
+
+def _download_reel(url: str, out_dir: Path, yt_cookies: str = "") -> Optional[Path]:
+    """Download a public Instagram Reel to out_dir via yt-dlp; return None gracefully on blocks/failures."""
+    yt_dlp_bin = shutil.which("yt-dlp")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    code_match = REEL_URL_RE.search(url)
+    slug = safe_slug(code_match.group(1) if code_match else url, max_len=32)
+    dest_tmpl = str(out_dir / f"{slug}.%(ext)s")
+
+    if not yt_dlp_bin:
+        try:
+            import yt_dlp  # type: ignore
+
+            with temporary_cookie_file(yt_cookies, out_dir) as cookie_path:
+                opts: dict[str, Any] = {
+                    "outtmpl": dest_tmpl,
+                    "format": "mp4/best",
+                    "quiet": True,
+                    "no_warnings": True,
+                    "noplaylist": True,
+                    "socket_timeout": 25,
+                }
+                if cookie_path:
+                    opts["cookiefile"] = str(cookie_path)
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    ydl.download([url])
+        except Exception as exc:  # noqa: BLE001
+            print(f"[viral_scout] yt-dlp module download failed for {url}: {exc}")
+            return None
+    else:
+        with temporary_cookie_file(yt_cookies, out_dir) as cookie_path:
+            cmd = [
+                yt_dlp_bin,
+                "--no-playlist",
+                "--no-warnings",
+                "-f",
+                "mp4/best",
+                "-o",
+                dest_tmpl,
+                "--socket-timeout",
+                "25",
+            ]
+            if cookie_path:
+                cmd.extend(["--cookies", str(cookie_path)])
+            cmd.append(url)
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=75)
+                if res.returncode != 0:
+                    print(f"[viral_scout] yt-dlp CLI failed for {url}: {(res.stderr or res.stdout)[-240:]}")
+                    return None
+            except Exception as exc:  # noqa: BLE001
+                print(f"[viral_scout] yt-dlp CLI error for {url}: {exc}")
+                return None
+
+    files = sorted(p for p in out_dir.glob(f"{slug}.*") if p.is_file() and p.suffix.lower() in {".mp4", ".mov", ".webm"} and p.stat().st_size > 20_000)
+    return files[0] if files else None
+
+
+def evaluate_candidate_style_gate(
+    candidate_kfs: list[Path],
+    reference_keyframes: list[str],
+    master_playbook: dict[str, Any],
+    specs: dict[str, Any],
+    avg_cut_sec: float,
+    stats: dict[str, Any],
+    min_style_similarity: float,
+    gemini_api_key: str,
+) -> dict[str, Any]:
+    """Strict 10/10 Gemini Vision Reference Style Gate + trait/missing-technique extractor."""
+    if not gemini_api_key or not candidate_kfs:
+        return {
+            "passed": False,
+            "style_similarity_score": 0.0,
+            "exact_format_match": False,
+            "reason": "Gemini Vision unavailable for strict 10/10 style gate.",
+            "source": "gate_unavailable",
+            "extracted_traits": {},
+            "missing_techniques": [],
+            "needs_code_edit": False,
+            "target_files": [],
+            "code_edit_instructions": "",
+        }
+
+    ref_paths = [Path(p) for p in reference_keyframes if Path(p).exists()][:4]
+    try:
+        client = make_gemini_client(gemini_api_key)
+        cand_imgs = [Image.open(p).convert("RGB") for p in candidate_kfs[:4]]
+        ref_imgs = [Image.open(p).convert("RGB") for p in ref_paths]
+        prompt = (
+            "You are a ruthless Reference Style Gatekeeper for @lyrisongs.\n"
+            f"The FIRST {len(cand_imgs)} images are keyframes from a newly discovered candidate Instagram Reel.\n"
+            + (
+                f"The NEXT {len(ref_imgs)} images are keyframes from our gold-standard reference set (`assets/references/`).\n"
+                if ref_imgs
+                else "Compare strictly against `master_playbook` below.\n"
+            )
+            + f"Current `data/master_playbook.json` traits: {master_playbook.get('synthesized_traits')}\n"
+            f"Candidate specs: aspect={specs.get('aspect_ratio')}, duration={specs.get('duration_sec')}s, "
+            f"avg_cut_sec={avg_cut_sec}, brightness={stats.get('brightness')}, contrast={stats.get('contrast')}, "
+            f"letterbox_fraction={stats.get('letterbox_fraction')}\n\n"
+            "Ignore mobile screen-recording UI (status bars, Like/Share icons, handles, nav bars).\n"
+            f"STRICT GATE: Score `style_similarity_score` from 0.0 to 10.0. Only give {min_style_similarity} "
+            "if it is an EXACT, unmistakable aesthetic lyric-reel match (full-bleed 9:16, cinematic grading, "
+            "editorial typography hierarchy, kinetic word rhythm, zero clutter/memes/talking-heads/watermarked spam).\n"
+            "If it PASSES, also extract its strongest craft traits across pacing, framing, typography, active-word "
+            "highlight, color grading, film texture/light leaks, hook, and outro — and identify any visual effect, "
+            "transition, or typography technique missing from our Remotion/Python pipeline (`remotion/src/LyricReel.tsx`, "
+            "`remotion/src/Root.tsx`, `remotion/src/types.ts`, `agents/renderer.py`, `agents/lyric_sync.py`, "
+            "`agents/creative_director.py`, `agents/hook_specialist.py`, `agents/metaphor_analyst.py`).\n\n"
+            "Return ONLY valid JSON:\n"
+            "{\n"
+            '  "style_similarity_score": 0.0,\n'
+            '  "exact_format_match": false,\n'
+            '  "reason": "1 crisp sentence explaining pass/discard",\n'
+            '  "extracted_traits": {\n'
+            '    "framing": "",\n'
+            '    "pacing": {"target_avg_cut_sec": 2.2, "cross_dissolve_sec": 0.55, "energy": "", "rule": ""},\n'
+            '    "typography_hierarchy": {"display_style": "", "secondary_style": "", "placement": "", "rule": ""},\n'
+            '    "active_word_highlight": {"style": ""},\n'
+            '    "color_grading": {"contrast_target": "", "saturation_style": ""},\n'
+            '    "film_texture": {"grain_strength": 0.06, "light_leak_opacity": 0.14, "vignette_strength": 0.42},\n'
+            '    "hook_treatment": {"window_sec": 1.8, "rule": ""},\n'
+            '    "outro_polish": {"duration_sec": 1.4, "style": ""}\n'
+            "  },\n"
+            '  "stronger_than_playbook": false,\n'
+            '  "missing_techniques": [],\n'
+            '  "needs_code_edit": false,\n'
+            '  "target_files": [],\n'
+            '  "code_edit_instructions": ""\n'
+            "}"
+        )
+        contents: list[Any] = [prompt, *cand_imgs, *ref_imgs]
+        for model in gemini_model_candidates():
+            try:
+                resp = client.models.generate_content(model=model, contents=contents)
+                parsed = extract_json_object(getattr(resp, "text", "") or "")
+                sim_score = round(clamp(float(parsed.get("style_similarity_score") or 0.0), 0.0, 10.0), 1)
+                exact_match = parsed.get("exact_format_match") is True
+                passed = (sim_score >= min_style_similarity) and exact_match
+                return {
+                    "passed": passed,
+                    "style_similarity_score": sim_score,
+                    "exact_format_match": exact_match,
+                    "reason": str(parsed.get("reason") or ("Matched 10/10 reference style." if passed else "Below strict style threshold.")).strip(),
+                    "source": f"gemini_vision:{model}",
+                    "extracted_traits": parsed.get("extracted_traits") if isinstance(parsed.get("extracted_traits"), dict) else {},
+                    "stronger_than_playbook": parsed.get("stronger_than_playbook") is True,
+                    "missing_techniques": [str(x) for x in (parsed.get("missing_techniques") or []) if x],
+                    "needs_code_edit": parsed.get("needs_code_edit") is True,
+                    "target_files": [str(x) for x in (parsed.get("target_files") or []) if x],
+                    "code_edit_instructions": str(parsed.get("code_edit_instructions") or "").strip(),
+                }
+            except Exception as exc:  # noqa: BLE001
+                print(f"[viral_scout] Style gate model '{model}' failed: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[viral_scout] Style gate skipped: {exc}")
+
+    return {
+        "passed": False,
+        "style_similarity_score": 0.0,
+        "exact_format_match": False,
+        "reason": "All Gemini Vision models failed during 10/10 style gate.",
+        "source": "gate_error",
+        "extracted_traits": {},
+        "missing_techniques": [],
+        "needs_code_edit": False,
+        "target_files": [],
+        "code_edit_instructions": "",
+    }
+
+
+def _merge_stronger_traits(master_playbook: dict[str, Any], gate_res: dict[str, Any], candidate: dict[str, Any], avg_cut_sec: float) -> bool:
+    """Merge non-empty genuinely stronger traits from a 10/10 qualifying Reel into master_playbook.json."""
+    extracted = gate_res.get("extracted_traits") or {}
+    if not isinstance(extracted, dict):
+        return False
+
+    traits = dict(master_playbook.get("synthesized_traits") or {})
+    updated = False
+
+    if gate_res.get("stronger_than_playbook"):
+        for key in ("framing", "active_word_highlight", "hook_treatment", "outro_polish", "typography_hierarchy", "color_grading"):
+            val = extracted.get(key)
+            if isinstance(val, str) and val.strip():
+                traits[key] = val.strip()
+                updated = True
+            elif isinstance(val, dict):
+                merged = dict(traits.get(key) or {}) if isinstance(traits.get(key), dict) else {}
+                for sk, sv in val.items():
+                    if isinstance(sv, str) and sv.strip():
+                        merged[sk] = sv.strip()
+                        updated = True
+                    elif isinstance(sv, (int, float)):
+                        merged[sk] = sv
+                        updated = True
+                if merged:
+                    traits[key] = merged
+
+        ft = extracted.get("film_texture")
+        if isinstance(ft, dict):
+            cur_ft = dict(traits.get("film_texture") or {})
+            if ft.get("grain_strength") is not None:
+                cur_ft["grain_strength"] = round(clamp(float(ft["grain_strength"]), 0.02, 0.12), 3)
+                updated = True
+            if ft.get("light_leak_opacity") is not None:
+                cur_ft["light_leak_opacity"] = round(clamp(float(ft["light_leak_opacity"]), 0.0, 0.30), 2)
+                updated = True
+            if ft.get("vignette_strength") is not None:
+                cur_ft["vignette_strength"] = round(clamp(float(ft["vignette_strength"]), 0.22, 0.65), 2)
+                updated = True
+            traits["film_texture"] = cur_ft
+
+        pc = extracted.get("pacing")
+        if isinstance(pc, dict):
+            cur_pc = dict(traits.get("pacing") or {})
+            if pc.get("target_avg_cut_sec") is not None:
+                cur_pc["target_avg_cut_sec"] = round(clamp(float(pc["target_avg_cut_sec"]), 1.2, 3.5), 2)
+                updated = True
+            if pc.get("cross_dissolve_sec") is not None:
+                cur_pc["cross_dissolve_sec"] = round(clamp(float(pc["cross_dissolve_sec"]), 0.35, 0.9), 2)
+                updated = True
+            if str(pc.get("rule") or "").strip():
+                cur_pc["rule"] = str(pc["rule"]).strip()
+                updated = True
+            traits["pacing"] = cur_pc
+
+    master_playbook["synthesized_traits"] = traits
+    master_playbook["default_aspect_ratio_mode"] = "full_9_16"
+    master_playbook["target_score_threshold"] = 9.8
+
+    scouted = list(master_playbook.get("scouted_references") or [])
+    scouted.append(
+        {
+            "url": candidate["url"],
+            "scouted_at_utc": datetime.now(timezone.utc).isoformat(),
+            "style_similarity_score": gate_res["style_similarity_score"],
+            "likes": candidate.get("likes"),
+            "views": candidate.get("views"),
+            "avg_cut_sec": avg_cut_sec,
+            "missing_techniques": gate_res.get("missing_techniques") or [],
+            "traits_merged": updated,
+        }
+    )
+    master_playbook["scouted_references"] = scouted[-50:]
+    master_playbook["source_count"] = int(master_playbook.get("source_count") or 0) + 1
+    return True
+
+
+def run(
+    watchlist_path: Path = Path("data/watchlist.json"),
+    master_playbook_path: Path = Path("data/master_playbook.json"),
+    reference_keyframes: Optional[list[str]] = None,
+    tmp_dir: Path = Path("output/.tmp"),
+    repo_root: Optional[Path] = None,
+    gemini_api_key: str = "",
+    yt_cookies: str = "",
+    apify_token: str = "",
+    scrapfly_key: str = "",
+) -> dict[str, Any]:
+    """Discover, engagement-filter, 10/10 style-gate, and synthesize fresh viral Reels."""
+    watchlist = dict(DEFAULT_WATCHLIST)
+    loaded = load_json(watchlist_path, default={}) or {}
+    if isinstance(loaded, dict):
+        watchlist.update(loaded)
+
+    queries = [str(q).strip() for q in (watchlist.get("niche_queries") or []) if str(q).strip()]
+    handles = [str(h).strip() for h in (watchlist.get("creator_handles") or []) if str(h).strip()]
+    max_clips = max(1, min(10, int(watchlist.get("max_clips_per_run") or 3)))
+    min_sim = float(watchlist.get("min_style_similarity") if watchlist.get("min_style_similarity") is not None else 10.0)
+    min_eng = watchlist.get("min_engagement") if isinstance(watchlist.get("min_engagement"), dict) else {"likes": 10000, "views": 100000}
+    seen_list: list[str] = [normalize_reel_url(u) or str(u) for u in (watchlist.get("seen_urls") or []) if u]
+    seen_set = set(seen_list)
+
+    apify_tok = (apify_token or os.getenv("APIFY_TOKEN", "")).strip()
+    scrapfly_tok = (scrapfly_key or os.getenv("SCRAPFLY_KEY", "")).strip()
+
+    raw_candidates: list[dict[str, Any]] = []
+    discovery_sources: list[str] = []
+    if apify_tok:
+        discovery_sources.append("apify")
+        raw_candidates.extend(_discover_via_apify(apify_tok, handles, queries, limit=max_clips * 4))
+    if scrapfly_tok and len(raw_candidates) < max_clips * 2:
+        discovery_sources.append("scrapfly")
+        raw_candidates.extend(_discover_via_scrapfly(scrapfly_tok, handles, queries))
+    if not raw_candidates:
+        discovery_sources.append("web_search_fallback")
+        raw_candidates.extend(_discover_via_web_search(queries, gemini_api_key=gemini_api_key))
+
+    ranked = _dedupe_candidates(raw_candidates)
+    summary: dict[str, Any] = {
+        "discovery_source": "+".join(discovery_sources) or "none",
+        "discovered_count": len(ranked),
+        "skipped_seen": 0,
+        "filtered_engagement": 0,
+        "downloaded": 0,
+        "download_failed": 0,
+        "accepted": [],
+        "discarded": [],
+        "playbook_updated": False,
+        "code_files_changed": [],
+        "code_edits": [],
+        "candidates_log": [],
+    }
+
+    if not ranked:
+        print("[viral_scout] No new candidate Instagram Reel URLs discovered.")
+        return summary
+
+    scout_dir = tmp_dir / "viral_scout"
+    scout_dir.mkdir(parents=True, exist_ok=True)
+    master_playbook = load_json(master_playbook_path, default={}) or {}
+    ref_kfs = list(reference_keyframes or [])
+    processed_downloads = 0
+    seen_dirty = False
+    playbook_dirty = False
+    root = repo_root or Path(__file__).resolve().parent.parent
+
+    for cand in ranked:
+        if processed_downloads >= max_clips:
+            break
+        url = cand["url"]
+        if url in seen_set:
+            summary["skipped_seen"] += 1
+            continue
+
+        eng_ok, eng_detail = _passes_engagement(cand, min_eng)
+        if not eng_ok:
+            summary["filtered_engagement"] += 1
+            summary["discarded"].append({"url": url, "reason": f"engagement ({eng_detail})"})
+            summary["candidates_log"].append(
+                {"url": url, "likes": cand.get("likes"), "views": cand.get("views"), "style_score": None, "status": "DISCARDED (engagement)", "reason": eng_detail}
+            )
+            seen_list.append(url)
+            seen_set.add(url)
+            seen_dirty = True
+            continue
+
+        clip_path = _download_reel(url, scout_dir / safe_slug(url[-18:]), yt_cookies=yt_cookies)
+        if clip_path is None:
+            summary["download_failed"] += 1
+            summary["candidates_log"].append(
+                {"url": url, "likes": cand.get("likes"), "views": cand.get("views"), "style_score": None, "status": "DOWNLOAD_FAILED", "reason": "yt-dlp unavailable or blocked"}
+            )
+            continue
+
+        processed_downloads += 1
+        summary["downloaded"] += 1
+
+        specs = reference_synthesizer._probe_video_specs(clip_path)
+        avg_cut, _ = reference_synthesizer._estimate_avg_cut_length(clip_path, specs["duration_sec"])
+        kfs = reference_synthesizer._extract_keyframes(clip_path, scout_dir / f"kf_{processed_downloads}", specs["duration_sec"], count=4)
+        stats = reference_synthesizer._analyze_frame_stats(kfs)
+
+        gate_res = evaluate_candidate_style_gate(
+            candidate_kfs=kfs,
+            reference_keyframes=ref_kfs,
+            master_playbook=master_playbook,
+            specs=specs,
+            avg_cut_sec=avg_cut,
+            stats=stats,
+            min_style_similarity=min_sim,
+            gemini_api_key=gemini_api_key,
+        )
+
+        # Record evaluated URL so it is never re-analyzed
+        seen_list.append(url)
+        seen_set.add(url)
+        seen_dirty = True
+
+        if not gate_res["passed"]:
+            summary["discarded"].append({"url": url, "style_score": gate_res["style_similarity_score"], "reason": gate_res["reason"]})
+            summary["candidates_log"].append(
+                {
+                    "url": url,
+                    "likes": cand.get("likes"),
+                    "views": cand.get("views"),
+                    "style_score": gate_res["style_similarity_score"],
+                    "status": "DISCARDED (style gate)",
+                    "reason": gate_res["reason"],
+                }
+            )
+            print(f"[viral_scout] DISCARDED {url} (style={gate_res['style_similarity_score']}/10 < {min_sim}): {gate_res['reason']}")
+            continue
+
+        # Passed BOTH engagement filter AND exact 10/10 reference style gate!
+        merged = _merge_stronger_traits(master_playbook, gate_res, cand, avg_cut)
+        if merged:
+            playbook_dirty = True
+            summary["playbook_updated"] = True
+
+        edit_note = ""
+        if gate_res.get("needs_code_edit") and gate_res.get("code_edit_instructions") and gate_res.get("target_files"):
+            edit_res = self_coder.apply_edits(
+                repo_root=root,
+                target_files=gate_res["target_files"],
+                instructions=gate_res["code_edit_instructions"],
+                critic_issues=gate_res.get("missing_techniques") or [gate_res["reason"]],
+                gemini_api_key=gemini_api_key,
+            )
+            summary["code_edits"].append(
+                {
+                    "url": url,
+                    "applied": bool(edit_res.get("applied")),
+                    "touched_files": edit_res.get("touched_files") or [],
+                    "summary": edit_res.get("summary") or edit_res.get("reason") or "",
+                }
+            )
+            if edit_res.get("applied"):
+                for f in edit_res.get("touched_files") or []:
+                    if f not in summary["code_files_changed"]:
+                        summary["code_files_changed"].append(f)
+                edit_note = f" | self_coder={edit_res.get('touched_files')}"
+
+        summary["accepted"].append(
+            {
+                "url": url,
+                "style_score": gate_res["style_similarity_score"],
+                "likes": cand.get("likes"),
+                "views": cand.get("views"),
+                "missing_techniques": gate_res.get("missing_techniques") or [],
+                "reason": gate_res["reason"],
+            }
+        )
+        summary["candidates_log"].append(
+            {
+                "url": url,
+                "likes": cand.get("likes"),
+                "views": cand.get("views"),
+                "style_score": gate_res["style_similarity_score"],
+                "status": "ACCEPTED (10/10)",
+                "reason": f"{gate_res['reason']}{edit_note}",
+            }
+        )
+        print(f"[viral_scout] ACCEPTED {url} (style={gate_res['style_similarity_score']}/10, merged={merged}){edit_note}")
+
+    if seen_dirty:
+        watchlist["seen_urls"] = list(dict.fromkeys(seen_list))[-MAX_SEEN_URLS:]
+        watchlist["last_run_utc"] = datetime.now(timezone.utc).isoformat()
+        save_json(watchlist_path, watchlist)
+    if playbook_dirty:
+        master_playbook["synthesized_at_utc"] = datetime.now(timezone.utc).isoformat()
+        save_json(master_playbook_path, master_playbook)
+
+    print(
+        f"[viral_scout] Done | source={summary['discovery_source']} discovered={summary['discovered_count']} "
+        f"downloaded={summary['downloaded']} accepted={len(summary['accepted'])} "
+        f"discarded={len(summary['discarded'])} code_edits={len(summary['code_files_changed'])}"
+    )
+    return summary

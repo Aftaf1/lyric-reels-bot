@@ -1,0 +1,15 @@
+{
+  "niche_queries": [
+    "hindi aesthetic lyric reel",
+    "punjabi lyrics reel",
+    "aesthetic song lyrics edits"
+  ],
+  "creator_handles": [],
+  "max_clips_per_run": 3,
+  "min_style_similarity": 10.0,
+  "min_engagement": {
+    "likes": 10000,
+    "views": 100000
+  },
+  "seen_urls": []
+}

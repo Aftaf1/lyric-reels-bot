@@ -40,6 +40,7 @@ from agents import (
     self_coder,
     trend_scout,
     viral_analyzer,
+    viral_scout,
 )
 from agents.utils import env_bool, load_json, save_json, write_utf8_text
 
@@ -173,6 +174,7 @@ def _write_github_step_summary(
     ig_uploaded: bool,
     run_mode: str = "manual",
     pipeline_state: dict[str, Any] | None = None,
+    scout_summary: dict[str, Any] | None = None,
 ) -> None:
     summary_file = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
     if not summary_file:
@@ -215,6 +217,35 @@ def _write_github_step_summary(
             f"| {vh.get('attempt')} | {vh.get('score')}/10 | `{vh.get('indistinguishable_from_reference', False)}` | "
             f"`{vh.get('approved')}` | `{vh.get('source')}` | {hf_count} |"
         )
+
+    if scout_summary:
+        lines.append("")
+        lines.append("### Viral Reel Scout (10/10 Reference Style Gate)")
+        lines.append(
+            f"- **Discovery:** `{scout_summary.get('discovery_source', 'none')}` | "
+            f"discovered=`{scout_summary.get('discovered_count', 0)}`, "
+            f"skipped_seen=`{scout_summary.get('skipped_seen', 0)}`, "
+            f"filtered_engagement=`{scout_summary.get('filtered_engagement', 0)}`, "
+            f"downloaded=`{scout_summary.get('downloaded', 0)}`, "
+            f"accepted=`{len(scout_summary.get('accepted') or [])}`, "
+            f"discarded=`{len(scout_summary.get('discarded') or [])}`, "
+            f"playbook_updated=`{scout_summary.get('playbook_updated', False)}`"
+        )
+        c_log = scout_summary.get("candidates_log") or []
+        if c_log:
+            lines.append("| URL | Likes | Views | Style Score | Status | Notes |")
+            lines.append("| --- | --- | --- | --- | --- | --- |")
+            for item in c_log[:12]:
+                likes = item.get("likes") if item.get("likes") is not None else "n/a"
+                views = item.get("views") if item.get("views") is not None else "n/a"
+                s_score = f"{item.get('style_score')}/10" if item.get("style_score") is not None else "n/a"
+                note = str(item.get("reason") or "").replace("|", "/").replace("\n", " ")[:120]
+                lines.append(f"| {item.get('url')} | {likes} | {views} | {s_score} | `{item.get('status')}` | {note} |")
+        s_edits = scout_summary.get("code_edits") or []
+        if s_edits:
+            lines.append("- **Triggered Pipeline Edits (`self_coder.py` → `self-improve` PR):**")
+            for se in s_edits:
+                lines.append(f"  - `{se.get('url')}` applied=`{se.get('applied')}` files=`{se.get('touched_files')}` — {se.get('summary')}")
 
     if best_vision.get("failures"):
         lines.append("")
@@ -262,6 +293,8 @@ def main() -> int:
     gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
     yt_cookies = os.getenv("YT_COOKIES", "")
     ref_drive_folder_url = os.getenv("REF_DRIVE_FOLDER_URL", "").strip()
+    apify_token = os.getenv("APIFY_TOKEN", "").strip()
+    scrapfly_key = os.getenv("SCRAPFLY_KEY", "").strip()
     dry_run = True if run_mode == "bootcamp" else env_bool("DRY_RUN", default=True)
     ig_user_id = os.getenv("IG_USER_ID", "").strip()
     ig_access_token = os.getenv("IG_ACCESS_TOKEN", "").strip()
@@ -272,6 +305,7 @@ def main() -> int:
     references_dir = Path("references")
     asset_refs_dir = Path("assets/references")
     master_playbook_path = Path("data/master_playbook.json")
+    watchlist_path = Path("data/watchlist.json")
     render_config_path = Path("data/render_config.json")
     playbook_path = Path("viral_playbook.json")
     history_path = Path("history.json")
@@ -315,7 +349,35 @@ def main() -> int:
         master_playbook = synth_result.get("master_playbook") or load_json(master_playbook_path, default={}) or {}
         reference_keyframes: list[str] = list(synth_result.get("reference_keyframes") or [])
 
-        # 1b. Optional individual reference URL/video analyzer
+        # 1b. Viral Reel Scout (daily cron only, strict 10/10 style gate)
+        scout_summary: dict[str, Any] = {}
+        scout_code_files: list[str] = []
+        if run_mode == "daily":
+            print("\n=== Step 1b/8: viral_scout (10/10 style gate) ===")
+            try:
+                scout_summary = viral_scout.run(
+                    watchlist_path=watchlist_path,
+                    master_playbook_path=master_playbook_path,
+                    reference_keyframes=reference_keyframes,
+                    tmp_dir=tmp_dir,
+                    repo_root=repo_root,
+                    gemini_api_key=gemini_api_key,
+                    yt_cookies=yt_cookies,
+                    apify_token=apify_token,
+                    scrapfly_key=scrapfly_key,
+                )
+                if scout_summary.get("playbook_updated"):
+                    master_playbook = load_json(master_playbook_path, default=master_playbook) or master_playbook
+                scout_code_files = list(scout_summary.get("code_files_changed") or [])
+                if "agents/lyric_sync.py" in scout_code_files:
+                    lyric_sync = importlib.reload(lyric_sync)
+                if "agents/renderer.py" in scout_code_files:
+                    renderer = importlib.reload(renderer)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[main] viral_scout failed gracefully (continuing daily Reel): {exc}")
+                scout_summary = {"discovery_source": "error", "error": str(exc), "discovered_count": 0, "accepted": [], "discarded": []}
+
+        # 1c. Optional individual reference URL/video analyzer
         analyzer_result = viral_analyzer.run(
             references_dir=references_dir,
             playbook_path=playbook_path,
@@ -672,15 +734,17 @@ def main() -> int:
         )
 
         config_diff = {k: v for k, v in winning_render_config.items() if initial_render_config.get(k) != v}
+        all_code_files = list(dict.fromkeys([*winning_code_files, *scout_code_files]))
         self_improve_payload = {
             "run_mode": run_mode,
             "finalized": bool(pipeline_state.get("finalized")),
             "newly_finalized": newly_finalized,
             "bootcamp_rounds": int(pipeline_state.get("bootcamp_rounds") or 0),
-            "improved": bool(config_diff or winning_code_files),
+            "improved": bool(config_diff or all_code_files),
             "config_changed": bool(config_diff),
             "config_diff": config_diff,
-            "code_files_changed": winning_code_files,
+            "code_files_changed": all_code_files,
+            "scout_code_files": scout_code_files,
             "before_score": vision_history[0].get("score") if vision_history else None,
             "after_score": best_vision.get("score"),
             "best_attempt": best.get("attempt"),
@@ -712,11 +776,41 @@ def main() -> int:
         full_caption = f"{hook_plan.get('caption', '')}\n\n{' '.join(hook_plan.get('hashtags') or [])}".strip()
 
         if run_mode == "bootcamp":
-            if newly_finalized or (pipeline_state.get("finalized") and vision_gate_ok):
+            if newly_finalized and vision_gate_ok:
+                if ig_user_id and ig_access_token:
+                    try:
+                        print("[bootcamp] Parity reached (finalized=true) — publishing winning Reel to Instagram immediately...")
+                        ig_result = upload_to_instagram_reel(
+                            video_path=output_video,
+                            caption=full_caption,
+                            ig_user_id=ig_user_id,
+                            ig_access_token=ig_access_token,
+                            api_version=ig_api_version,
+                            public_video_url=public_video_url,
+                        )
+                        ig_uploaded = True
+                        gate_status = "FINALIZED — Reference Parity Reached & PUBLISHED"
+                        gate_reason = (
+                            f"Bootcamp round {pipeline_state['bootcamp_rounds']} hit {best_vision.get('score')}/10 "
+                            "with indistinguishable_from_reference=True and published immediately to Instagram"
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        gate_status = "FINALIZED — Reference Parity Reached (Upload Error)"
+                        gate_reason = (
+                            f"Bootcamp round {pipeline_state['bootcamp_rounds']} finalized at {best_vision.get('score')}/10 "
+                            f"but immediate Instagram upload failed: {exc}"
+                        )
+                else:
+                    gate_status = "FINALIZED — Reference Parity Reached"
+                    gate_reason = (
+                        f"Bootcamp round {pipeline_state['bootcamp_rounds']} hit {best_vision.get('score')}/10 "
+                        "with indistinguishable_from_reference=True (IG creds unset — skipped immediate publish)"
+                    )
+            elif pipeline_state.get("finalized") and vision_gate_ok:
                 gate_status = "FINALIZED — Reference Parity Reached"
                 gate_reason = (
                     f"Bootcamp round {pipeline_state['bootcamp_rounds']} hit {best_vision.get('score')}/10 "
-                    "with indistinguishable_from_reference=True (DRY_RUN enforced in bootcamp)"
+                    "with indistinguishable_from_reference=True"
                 )
             else:
                 gate_status = "NEEDS_REVIEW — Upload Blocked"
@@ -797,6 +891,7 @@ def main() -> int:
             "gate_status": gate_status,
             "gate_reason": gate_reason,
             "master_playbook_source_count": int(master_playbook.get("source_count") or 0),
+            "viral_scout": scout_summary,
             "analyzer": analyzer_result,
             "track": {k: v for k, v in track_info.items() if k != "raw_audio_path"},
             "metaphor_plan": metaphor_plan,
@@ -829,6 +924,7 @@ def main() -> int:
             ig_uploaded=ig_uploaded,
             run_mode=run_mode,
             pipeline_state=pipeline_state,
+            scout_summary=scout_summary or None,
         )
 
         if not skip_history_update:

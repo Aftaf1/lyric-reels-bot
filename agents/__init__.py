@@ -2,6 +2,7 @@
 
 __all__ = [
     "reference_synthesizer",
+    "viral_scout",
     "viral_analyzer",
     "trend_scout",
     "metaphor_analyst",

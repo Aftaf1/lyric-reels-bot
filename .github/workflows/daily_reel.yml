@@ -2,8 +2,8 @@ name: Daily Lyric Reel
 
 on:
   schedule:
-    - cron: '0 13 * * *'   # 13:00 UTC (18:30 IST) — daily publish (when finalized) & reference sync
-    - cron: '0 */2 * * *'  # Every 2 hours — bootcamp loop until data/pipeline_state.json finalized=true
+    - cron: '0 13 * * *'   # 13:00 UTC (18:30 IST) — daily publish (when finalized) & viral scout sync
+    - cron: '*/20 * * * *' # Every 20 minutes — bootcamp loop until data/pipeline_state.json finalized=true
   workflow_dispatch:
     inputs:
       dry_run:
@@ -17,7 +17,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: lyric-reels-pipeline
+  group: lyric-reels-bootcamp
   cancel-in-progress: false
 
 env:
@@ -36,7 +36,7 @@ jobs:
       - name: Determine run mode & check bootcamp finalization gate
         id: gate
         run: |
-          if [ "${{ github.event.schedule }}" = "0 */2 * * *" ]; then
+          if [ "${{ github.event.schedule }}" = "*/20 * * * *" ]; then
             RUN_MODE="bootcamp"
           elif [ "${{ github.event.schedule }}" = "0 13 * * *" ]; then
             RUN_MODE="daily"
@@ -104,6 +104,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
           REF_DRIVE_FOLDER_URL: ${{ vars.REF_DRIVE_FOLDER_URL || secrets.REF_DRIVE_FOLDER_URL }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          SCRAPFLY_KEY: ${{ secrets.SCRAPFLY_KEY }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           WHISPER_MODEL: 'base'
@@ -172,7 +174,7 @@ jobs:
           RUN_MODE="${{ steps.gate.outputs.run_mode }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json data/pipeline_state.json
+          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json data/pipeline_state.json data/watchlist.json
 
           if [ "$RUN_MODE" = "bootcamp" ] && [ -f output/self_improve.json ]; then
             FILES=$(python -c "import json; d=json.load(open('output/self_improve.json', encoding='utf-8')); fs=(['data/render_config.json'] if d.get('config_changed') else []) + (list(d.get('code_files_changed') or []) if d.get('improved') else []); print('\n'.join(dict.fromkeys(fs)))")

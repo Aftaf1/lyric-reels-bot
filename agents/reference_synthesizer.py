@@ -10,6 +10,7 @@ shared traits across the entire set into `data/master_playbook.json`.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import inspect
 import json
 import os
 from pathlib import Path
@@ -31,20 +32,286 @@ from agents.utils import (
     save_json,
 )
 
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
+MIN_VIDEO_BYTES = 20_000
+_IGNORED_REF_FILES = {".gitkeep", "readme.md"}
 
-def _download_drive_folder(drive_url: str, target_dir: Path) -> list[Path]:
+
+def _supported_kwargs(fn: Any, candidates: dict[str, Any]) -> dict[str, Any]:
+    """Filter keyword arguments to those accepted by the installed callable signature."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return dict(candidates)
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+        return dict(candidates)
+    return {k: v for k, v in candidates.items() if k in sig.parameters}
+
+
+def _normalize_drive_folder_url(drive_url: str) -> str:
+    """Normalize common Google Drive folder URL forms into canonical /drive/folders/<id>."""
     url = (drive_url or "").strip()
     if not url:
+        return ""
+    m = re.search(r"/folders/([a-zA-Z0-9_-]{10,})", url)
+    if m:
+        return f"https://drive.google.com/drive/folders/{m.group(1)}"
+    m_id = re.search(r"[?&]id=([a-zA-Z0-9_-]{10,})", url)
+    if m_id and "drive.google.com" in url.lower():
+        return f"https://drive.google.com/drive/folders/{m_id.group(1)}"
+    if re.fullmatch(r"[a-zA-Z0-9_-]{20,}", url):
+        return f"https://drive.google.com/drive/folders/{url}"
+    return url
+
+
+def _is_html_payload(path: Path) -> bool:
+    """Detect HTML error/quota/login pages accidentally saved with a video extension."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(256).lstrip().lower()
+        return head.startswith((b"<!doctype html", b"<html", b"<head", b"<?xml"))
+    except OSError:
+        return False
+
+
+def _safe_dest_path(target_dir: Path, entry_path: str, file_id: str) -> Path:
+    root = target_dir.resolve()
+    raw_rel = (entry_path or "").replace("\\", "/").strip("/")
+    parts = [p for p in raw_rel.split("/") if p and p not in {".", ".."}]
+    if not parts:
+        return root / f"{safe_slug(file_id or 'drive_ref', 48)}.mp4"
+    dest = (root / Path(*parts)).resolve()
+    try:
+        dest.relative_to(root)
+    except ValueError:
+        return root / f"{safe_slug(file_id or 'drive_ref', 48)}.mp4"
+    return dest
+
+
+def _collect_video_files(directory: Path, *, recursive: bool, source_label: str) -> list[Path]:
+    """Collect valid video files case-insensitively and log clear reasons for skipped files."""
+    if not directory.exists():
+        return []
+    iterator = directory.rglob("*") if recursive else directory.glob("*")
+    valid: list[Path] = []
+    for p in sorted(iterator):
+        if not p.is_file():
+            continue
+        if p.name.lower() in _IGNORED_REF_FILES:
+            continue
+        suffix = p.suffix.lower()
+        if suffix not in VIDEO_EXTENSIONS:
+            print(
+                f"[ref_synth] {source_label} SKIPPED '{p.name}': "
+                f"unsupported extension '{suffix or '<none>'}' (allowed: {sorted(VIDEO_EXTENSIONS)})"
+            )
+            continue
+        size = p.stat().st_size
+        if size <= MIN_VIDEO_BYTES:
+            print(
+                f"[ref_synth] {source_label} SKIPPED '{p.name}': "
+                f"file too small ({size} bytes <= {MIN_VIDEO_BYTES} bytes)"
+            )
+            continue
+        if _is_html_payload(p):
+            print(
+                f"[ref_synth] {source_label} SKIPPED '{p.name}': "
+                "file contains HTML instead of video data (possible Drive quota/permission block)"
+            )
+            continue
+        valid.append(p)
+    return valid
+
+
+def _download_single_drive_file(
+    gdown_mod: Any,
+    *,
+    file_id: str,
+    entry_path: str,
+    dest: Path,
+) -> tuple[bool, str]:
+    """Download one Google Drive file by ID with cookie/no-cookie fallback and payload validation."""
+    if dest.exists() and dest.stat().st_size > MIN_VIDEO_BYTES and not _is_html_payload(dest):
+        size_mb = dest.stat().st_size / (1024 * 1024)
+        print(f"[ref_synth] Drive CACHED '{entry_path}' ({size_mb:.2f} MB)")
+        return True, "cached"
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    last_reason = "unknown download error"
+    for use_cookies in (True, False):
+        if dest.exists():
+            dest.unlink(missing_ok=True)
+        kwargs = _supported_kwargs(
+            gdown_mod.download,
+            {
+                "id": file_id,
+                "output": str(dest),
+                "quiet": True,
+                "resume": False,
+                "use_cookies": use_cookies,
+                "timeout": 90,
+                "retries": 2,
+            },
+        )
+        try:
+            out = gdown_mod.download(**kwargs)
+            if not out and not dest.exists():
+                last_reason = f"gdown.download returned empty output (use_cookies={use_cookies})"
+                continue
+            if not dest.exists():
+                last_reason = f"output file missing after download (use_cookies={use_cookies})"
+                continue
+            size = dest.stat().st_size
+            if size <= MIN_VIDEO_BYTES:
+                dest.unlink(missing_ok=True)
+                last_reason = f"downloaded file too small ({size} bytes <= {MIN_VIDEO_BYTES}, use_cookies={use_cookies})"
+                continue
+            if _is_html_payload(dest):
+                dest.unlink(missing_ok=True)
+                last_reason = (
+                    f"Google Drive returned HTML instead of video (quota/permission/virus-scan block, "
+                    f"use_cookies={use_cookies})"
+                )
+                continue
+            size_mb = size / (1024 * 1024)
+            print(f"[ref_synth] Drive OK '{entry_path}' ({size_mb:.2f} MB)")
+            return True, "downloaded"
+        except Exception as exc:  # noqa: BLE001
+            dest.unlink(missing_ok=True)
+            last_reason = f"{type(exc).__name__}: {exc} (use_cookies={use_cookies})"
+    return False, last_reason
+
+
+def _download_drive_folder(drive_url: str, target_dir: Path) -> list[Path]:
+    url = _normalize_drive_folder_url(drive_url)
+    if not url:
+        print("[ref_synth] REF_DRIVE_FOLDER_URL is empty; skipping Google Drive download.")
         return []
     target_dir.mkdir(parents=True, exist_ok=True)
+
     try:
         import gdown
-
-        print(f"[ref_synth] Downloading public Google Drive reference folder -> {target_dir}...")
-        gdown.download_folder(url=url, output=str(target_dir), quiet=True, remaining_ok=True)
     except Exception as exc:  # noqa: BLE001
-        print(f"[ref_synth] Drive folder download skipped/failed: {exc}")
-    return sorted(p for p in target_dir.rglob("*.mp4") if p.is_file() and p.stat().st_size > 20_000)
+        print(f"[ref_synth] Drive folder download skipped/failed: could not import gdown ({type(exc).__name__}: {exc})")
+        return _collect_video_files(target_dir, recursive=True, source_label="Drive")
+
+    gdown_ver = getattr(gdown, "__version__", "unknown")
+    print(f"[ref_synth] Syncing public Google Drive reference folder -> {target_dir} (gdown={gdown_ver})...")
+
+    # Phase 1: list folder contents first (skip_download=True) so we can log and isolate per-file failures.
+    used_per_file = False
+    try:
+        list_kwargs = _supported_kwargs(
+            gdown.download_folder,
+            {
+                "url": url,
+                "output": str(target_dir),
+                "quiet": True,
+                "skip_download": True,
+                "remaining_ok": True,  # Automatically omitted on gdown >= 7.0 where it was removed.
+                "timeout": 60,
+                "retries": 2,
+            },
+        )
+        entries = gdown.download_folder(**list_kwargs)
+        if isinstance(entries, list) and (
+            len(entries) == 0 or all(hasattr(e, "id") and (hasattr(e, "path") or hasattr(e, "local_path")) for e in entries)
+        ):
+            used_per_file = True
+            print(f"[ref_synth] Drive folder listing found {len(entries)} file(s).")
+            if not entries:
+                print(
+                    "[ref_synth] Drive folder returned 0 files — verify sharing is "
+                    "'Anyone with the link (Viewer)' and the folder contains video files."
+                )
+            ok_count = 0
+            cached_count = 0
+            skipped_count = 0
+            failed_count = 0
+            for entry in entries:
+                file_id = str(getattr(entry, "id", "") or "").strip()
+                entry_path = str(getattr(entry, "path", "") or Path(str(getattr(entry, "local_path", ""))).name)
+                suffix = Path(entry_path).suffix.lower()
+                if suffix not in VIDEO_EXTENSIONS:
+                    skipped_count += 1
+                    print(
+                        f"[ref_synth] Drive SKIPPED '{entry_path}' (id={file_id}): "
+                        f"unsupported extension '{suffix or '<none>'}' (allowed: {sorted(VIDEO_EXTENSIONS)})"
+                    )
+                    continue
+                if not file_id:
+                    failed_count += 1
+                    print(f"[ref_synth] Drive FAILED '{entry_path}': missing Google Drive file id")
+                    continue
+                dest = _safe_dest_path(target_dir, entry_path, file_id)
+                ok, reason = _download_single_drive_file(
+                    gdown,
+                    file_id=file_id,
+                    entry_path=entry_path,
+                    dest=dest,
+                )
+                if ok:
+                    if reason == "cached":
+                        cached_count += 1
+                    else:
+                        ok_count += 1
+                else:
+                    failed_count += 1
+                    print(f"[ref_synth] Drive FAILED '{entry_path}' (id={file_id}): {reason}")
+            print(
+                f"[ref_synth] Drive download summary: ok={ok_count}, cached={cached_count}, "
+                f"skipped={skipped_count}, failed={failed_count} (listed={len(entries)})."
+            )
+        else:
+            print(
+                f"[ref_synth] Drive listing returned unexpected type ({type(entries).__name__}); "
+                "falling back to bulk download_folder."
+            )
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"[ref_synth] Drive listing via skip_download=True failed ({type(exc).__name__}: {exc}); "
+            "falling back to bulk download_folder."
+        )
+
+    # Phase 2: fallback bulk download if listing mode was unavailable or failed.
+    if not used_per_file:
+        try:
+            bulk_kwargs = _supported_kwargs(
+                gdown.download_folder,
+                {
+                    "url": url,
+                    "output": str(target_dir),
+                    "quiet": False,
+                    "remaining_ok": True,  # Automatically omitted on gdown >= 7.0 where it was removed.
+                    "timeout": 90,
+                    "retries": 2,
+                },
+            )
+            gdown.download_folder(**bulk_kwargs)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ref_synth] Drive bulk download_folder failed: {type(exc).__name__}: {exc}")
+
+    videos = _collect_video_files(target_dir, recursive=True, source_label="Drive")
+    if not videos:
+        print(
+            "[ref_synth] Drive folder yielded 0 usable video files after download attempt "
+            "(check folder permissions, file extensions, size threshold, or quota errors above)."
+        )
+    return videos
+
+
+def _parse_fps(rate_str: str) -> float:
+    raw = str(rate_str or "").strip()
+    if not raw:
+        return 0.0
+    try:
+        if "/" in raw:
+            num, den = raw.split("/", 1)
+            den_f = float(den)
+            return float(num) / den_f if den_f > 0 else 0.0
+        return float(raw)
+    except Exception:  # noqa: BLE001
+        return 0.0
 
 
 def _probe_video_specs(video_path: Path) -> dict[str, Any]:
@@ -70,11 +337,14 @@ def _probe_video_specs(video_path: Path) -> dict[str, Any]:
     w = int(vs.get("width") or 0)
     h = int(vs.get("height") or 0)
     dur = float((data.get("format") or {}).get("duration") or vs.get("duration") or 0.0)
-    fps_str = str(vs.get("r_frame_rate") or "30/1")
-    try:
-        num, den = fps_str.split("/")
-        fps = float(num) / max(1.0, float(den))
-    except Exception:  # noqa: BLE001
+    r_fps = _parse_fps(vs.get("r_frame_rate"))
+    avg_fps = _parse_fps(vs.get("avg_frame_rate"))
+    # Android VFR screen recordings often report timebase ticks (e.g. 90000/1) in r_frame_rate.
+    if 0.0 < r_fps <= 240.0:
+        fps = r_fps
+    elif 0.0 < avg_fps <= 240.0:
+        fps = avg_fps
+    else:
         fps = 30.0
 
     ratio = (w / h) if h > 0 else 0.0
@@ -323,14 +593,15 @@ def run(
     existing_playbook = load_json(playbook_out_path, default={}) or {}
     drive_url = (drive_folder_url or os.getenv("REF_DRIVE_FOLDER_URL", "")).strip()
 
-    local_refs = sorted(
-        p for p in references_dir.glob("*.mp4") if p.is_file() and p.stat().st_size > 20_000
-    ) if references_dir.exists() else []
+    local_refs = _collect_video_files(references_dir, recursive=False, source_label="local")
     drive_refs = _download_drive_folder(drive_url, drive_cache_dir) if drive_url else []
 
     all_videos = list(dict.fromkeys([*local_refs, *drive_refs]))
     if not all_videos:
-        print("[ref_synth] No .mp4 files in assets/references/ (or Drive); keeping baseline data/master_playbook.json.")
+        print(
+            "[ref_synth] No usable video files in assets/references/ (or Drive); "
+            "keeping baseline data/master_playbook.json."
+        )
         return {
             "source_count": 0,
             "playbook_path": str(playbook_out_path),
@@ -341,27 +612,48 @@ def run(
     print(f"[ref_synth] Ingesting {len(all_videos)} reference video(s) from {references_dir} + Drive...")
     ref_entries: list[dict[str, Any]] = []
     for vp in all_videos:
-        stem = safe_slug(vp.stem)
-        kf_dir = cache_dir / stem
-        specs = _probe_video_specs(vp)
-        avg_cut, cut_count = _estimate_avg_cut_length(vp, specs["duration_sec"])
-        kfs = _extract_keyframes(vp, kf_dir, specs["duration_sec"], count=4)
-        stats = _analyze_frame_stats(kfs)
-        ref_entries.append(
-            {
-                "filename": vp.name,
-                "stem": stem,
-                "size_bytes": vp.stat().st_size,
-                "specs": specs,
-                "avg_cut_length_sec": avg_cut,
-                "cut_count": cut_count,
-                "brightness": stats["brightness"],
-                "contrast": stats["contrast"],
-                "letterbox_fraction": stats["letterbox_fraction"],
-                "dominant_hex": stats["dominant_hex"],
-                "keyframes": [str(p) for p in kfs],
-            }
+        try:
+            stem = safe_slug(vp.stem)
+            kf_dir = cache_dir / stem
+            specs = _probe_video_specs(vp)
+            if shutil.which("ffprobe") and (specs["width"] <= 0 or specs["height"] <= 0 or specs["duration_sec"] <= 0.2):
+                print(
+                    f"[ref_synth] SKIPPED '{vp.name}': invalid video stream "
+                    f"(width={specs['width']}, height={specs['height']}, duration_sec={specs['duration_sec']})"
+                )
+                continue
+            avg_cut, cut_count = _estimate_avg_cut_length(vp, specs["duration_sec"])
+            kfs = _extract_keyframes(vp, kf_dir, specs["duration_sec"], count=4)
+            stats = _analyze_frame_stats(kfs)
+            ref_entries.append(
+                {
+                    "filename": vp.name,
+                    "stem": stem,
+                    "size_bytes": vp.stat().st_size,
+                    "specs": specs,
+                    "avg_cut_length_sec": avg_cut,
+                    "cut_count": cut_count,
+                    "brightness": stats["brightness"],
+                    "contrast": stats["contrast"],
+                    "letterbox_fraction": stats["letterbox_fraction"],
+                    "dominant_hex": stats["dominant_hex"],
+                    "keyframes": [str(p) for p in kfs],
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ref_synth] SKIPPED '{vp.name}': failed to probe/analyze ({type(exc).__name__}: {exc})")
+
+    if not ref_entries:
+        print(
+            "[ref_synth] All candidate reference video(s) failed validation; "
+            "keeping baseline data/master_playbook.json."
         )
+        return {
+            "source_count": 0,
+            "playbook_path": str(playbook_out_path),
+            "master_playbook": existing_playbook,
+            "reference_keyframes": [],
+        }
 
     tech_stats = {
         "avg_cut_length_sec": round(float(np.mean([r["avg_cut_length_sec"] for r in ref_entries])), 2),

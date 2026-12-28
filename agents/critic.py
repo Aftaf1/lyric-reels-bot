@@ -70,10 +70,17 @@ def _deterministic_checks(
         agent_feedback["metaphor_analyst"] = (
             f"Remove literal clichés ({sorted(set(cliche_hits))}) and replace with grounded human-relatable cinema objects/moments."
         )
-    if not (5 <= len(phrases) <= 6):
-        hard_failures.append(f"Expected 5–6 lyric phrases, got {len(phrases)}.")
+    hook_duration = float(track_info.get("hook_duration_sec") or 12.0)
+    if hook_duration < 8.5:
+        min_phrases, max_phrases = 3, 4
+    elif hook_duration < 12.0:
+        min_phrases, max_phrases = 4, 5
+    else:
+        min_phrases, max_phrases = 5, 6
+    if not (min_phrases <= len(phrases) <= max_phrases):
+        hard_failures.append(f"Expected {min_phrases}–{max_phrases} lyric phrases for {hook_duration:.1f}s hook, got {len(phrases)}.")
         metaphor_score -= 1.8
-        agent_feedback["metaphor_analyst"] += " Provide strictly 5–6 tightly timed lyric phrases."
+        agent_feedback["metaphor_analyst"] += f" Provide strictly {min_phrases}–{max_phrases} tightly timed lyric phrases."
 
     # 2. Hook strength
     hook_score = 8.5

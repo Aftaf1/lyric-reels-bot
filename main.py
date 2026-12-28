@@ -210,6 +210,7 @@ def _write_github_step_summary(
         "",
         f"- **Run Mode:** `{run_mode}` | **Pipeline State:** `finalized={state.get('finalized', False)}`, `best_score={state.get('best_score', 0.0)}`, `bootcamp_rounds={state.get('bootcamp_rounds', 0)}`",
         f"- **Track:** {track_info.get('title')} — {track_info.get('artist')} ({track_info.get('language')})",
+        f"- **Target Duration (Retention-Planned):** `{track_info.get('target_total_duration_sec', 'n/a')}s` total (`hook={track_info.get('hook_duration_sec', 'n/a')}s`, `extended={track_info.get('payoff_requires_extension', False)}`, `source={track_info.get('duration_source', 'n/a')}`) — {track_info.get('duration_rationale', '')}",
         f"- **Publish Gate:** `{gate_status}` ({gate_reason})",
         f"- **DRY_RUN:** `{dry_run}` | **Instagram Uploaded:** `{ig_uploaded}`",
         f"- **Pre-Render Plan Score:** `{plan_score}/10` (threshold `>= 8.0`)",
@@ -414,14 +415,16 @@ def main() -> int:
         initial_render_config = dict(load_json(render_config_path, default={}) or {})
         render_config = dict(initial_render_config)
 
-        # 2. Trend Scout (strict real audio; NEVER synthetic)
+        # 2. Trend Scout (strict real audio; retention-based duration, NEVER copying reference length)
         print("\n=== Step 2/8: trend_scout ===")
+        configured_outro = float(render_config.get("outro_duration_sec") or 1.4)
         track_info = trend_scout.run(
             history_path=history_path,
             tmp_dir=tmp_dir,
             gemini_api_key=gemini_api_key,
             yt_cookies=yt_cookies,
             posted_history_path=POSTED_HISTORY_PATH,
+            outro_duration_sec=configured_outro,
         )
 
         # 3–6. Creative loop with Pre-Render Critic gatekeeper
@@ -1101,6 +1104,10 @@ def main() -> int:
                     "aspect_ratio_mode": creative_plan["aspect_ratio_mode"],
                     "audio_mode": creative_plan["audio_mode"],
                     "branding_mode": creative_plan["branding_mode"],
+                    "target_total_duration_sec": track_info.get("target_total_duration_sec"),
+                    "hook_duration_sec": track_info.get("hook_duration_sec"),
+                    "payoff_requires_extension": bool(track_info.get("payoff_requires_extension")),
+                    "duration_source": track_info.get("duration_source", ""),
                     "critic_score": critic_result["score"],
                     "vision_score": best_vision.get("score"),
                     "blind_parity": bool(best_vision.get("indistinguishable_from_reference")),

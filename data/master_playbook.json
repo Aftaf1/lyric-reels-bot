@@ -66,7 +66,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 16.19,
         "fps": 103.71,
         "aspect_ratio": "1080x2400"
       },
@@ -89,7 +88,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 14.67,
         "fps": 101.96,
         "aspect_ratio": "1080x2400"
       },
@@ -112,7 +110,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 16.01,
         "fps": 108.08,
         "aspect_ratio": "1080x2400"
       },
@@ -135,7 +132,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 18.7,
         "fps": 120.0,
         "aspect_ratio": "1080x2400"
       },
@@ -158,7 +154,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 20.41,
         "fps": 120.0,
         "aspect_ratio": "1080x2400"
       },
@@ -181,7 +176,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 15.42,
         "fps": 30.82,
         "aspect_ratio": "1080x2400"
       },
@@ -204,7 +198,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 28.71,
         "fps": 106.84,
         "aspect_ratio": "1080x2400"
       },
@@ -227,7 +220,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 21.65,
         "fps": 76.86,
         "aspect_ratio": "1080x2400"
       },
@@ -250,7 +242,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 32.88,
         "fps": 240.0,
         "aspect_ratio": "1080x2400"
       },
@@ -273,7 +264,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 10.55,
         "fps": 120.0,
         "aspect_ratio": "1080x2400"
       },
@@ -296,7 +286,6 @@
       "specs": {
         "width": 1080,
         "height": 2400,
-        "duration_sec": 13.69,
         "fps": 120.0,
         "aspect_ratio": "1080x2400"
       },
@@ -313,5 +302,6 @@
       ]
     }
   ],
-  "synthesis_source": "gemini:gemini-3.5-flash-lite"
+  "synthesis_source": "gemini:gemini-3.5-flash-lite",
+  "duration_policy": "style_only_ignore_reference_total_duration"
 }

@@ -1,17 +1,21 @@
 """Agent 2: Trend Scout.
 
 Selects a trending India or Global track (Hindi, English, Punjabi, Tamil, indie, etc.)
-that has not been used in `history.json`, locates the YouTube track, and extracts
-the exact 15–18s viral hook using `yt-dlp` (with `YT_COOKIES`) + FFmpeg.
+that has not been used in `history.json`, chooses the optimal trending Reels duration
+per track from short-form retention signals (defaulting to the 7–15s sweet spot for
+lyric hooks and seamless loops, extending only if the lyric payoff requires it),
+locates the YouTube track, and extracts the exact hook WAV using `yt-dlp` + FFmpeg.
 
-STRICT RULE: Never falls back to synthetic audio. Raises RuntimeError if download
-or extraction fails.
+STRICT RULES:
+  - Never falls back to synthetic audio. Raises RuntimeError if download fails.
+  - Never copies or mirrors total duration from Google Drive reference videos.
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from typing import Any, Optional
@@ -25,6 +29,13 @@ from utils.posted_history import (
     load_posted_history,
     posted_avoid_keys,
 )
+
+SWEET_SPOT_MIN_TOTAL_SEC = 7.0
+SWEET_SPOT_MAX_TOTAL_SEC = 15.0
+EXTENDED_MAX_TOTAL_SEC = 22.0
+DEFAULT_OUTRO_DURATION_SEC = 1.4
+MIN_HOOK_DURATION_SEC = 5.6
+MAX_OVERRIDE_HOOK_SEC = 25.0
 
 CURATED_TRENDING_POOL = [
     {
@@ -158,8 +169,11 @@ def _pick_candidates(
     if gemini_api_key:
         prompt = (
             "You are a music trend scout for @lyrisongs, a viral Instagram lyric Reels account.\n"
-            "Recommend 3 currently popular or evergreen-viral India or Global songs suitable for a 15–18s lyric Reel.\n"
+            "Recommend 3 currently popular or evergreen-viral India or Global songs suitable for high-retention lyric Reels.\n"
             "Mix languages across picks (Hindi, English, Punjabi, Tamil, indie, etc.) with emotionally gripping hooks.\n"
+            "For EACH track, choose the optimal trending Reels total duration from short-form retention signals:\n"
+            "- Default strictly to the 7–15s sweet spot for punchy lyric hooks and seamless replay loops.\n"
+            "- Extend beyond 15s (up to 22s max) ONLY if the lyric payoff genuinely requires the extra buildup/resolution.\n"
             f"Do NOT repeat any of these previously used songs: {avoid_list}\n"
             "Return ONLY valid JSON:\n"
             "{\n"
@@ -173,7 +187,10 @@ def _pick_candidates(
             '      "energy_level": "moody | mid | upbeat",\n'
             '      "search_query": "exact YouTube search query for official audio",\n'
             '      "hook_lyrics_hint": "brief hint of the most viral chorus phrase (romanized if non-English)",\n'
-            '      "approx_hook_start_sec": 45\n'
+            '      "approx_hook_start_sec": 45,\n'
+            '      "recommended_duration_sec": 12.5,\n'
+            '      "payoff_requires_extension": false,\n'
+            '      "duration_rationale": "why this total Reel length maximizes completion and looping"\n'
             "    }\n"
             "  ]\n"
             "}"
@@ -423,7 +440,7 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
 
 
 def _find_best_hook_start(audio_path: Path, full_duration: float, hook_duration: float, approx_start: Optional[float] = None) -> float:
-    """Locate the highest-energy 15–18s chorus/hook window (skipping intro/outro tails)."""
+    """Locate the highest-energy chorus/hook window matching hook_duration (skipping intro/outro tails)."""
     if full_duration <= hook_duration + 2.0:
         return 0.0
 
@@ -517,20 +534,114 @@ def _extract_hook_wav(full_audio: Path, start_sec: float, duration_sec: float, o
         raise RuntimeError(f"Extracted hook WAV is missing or too small: {out_wav}")
 
 
+def _choose_optimal_reel_duration(
+    candidate: dict[str, Any],
+    *,
+    outro_sec: float = DEFAULT_OUTRO_DURATION_SEC,
+    env_override: str = "",
+) -> dict[str, Any]:
+    """Choose optimal trending Reels duration per track from short-form retention signals.
+
+    Strictly ignores Google Drive reference video total durations.
+    Default sweet spot: 7–15s total Reel (hook + outro) for completion & seamless loops.
+    Extends up to 22s total ONLY when the lyric payoff genuinely requires it.
+    """
+    outro = clamp(float(outro_sec or DEFAULT_OUTRO_DURATION_SEC), 1.0, 2.4)
+    raw_override = str(env_override or "").strip()
+    if raw_override:
+        hook_sec = round(clamp(float(raw_override), MIN_HOOK_DURATION_SEC, MAX_OVERRIDE_HOOK_SEC), 2)
+        total_sec = round(hook_sec + outro, 2)
+        return {
+            "target_total_duration_sec": total_sec,
+            "hook_duration_sec": hook_sec,
+            "outro_duration_sec": round(outro, 2),
+            "payoff_requires_extension": total_sec > SWEET_SPOT_MAX_TOTAL_SEC,
+            "duration_rationale": "Explicit HOOK_DURATION_SEC override.",
+            "duration_source": "env_override",
+        }
+
+    # 1. Use Gemini retention recommendation when provided with the candidate.
+    raw_rec = candidate.get("recommended_duration_sec")
+    if raw_rec is not None and str(raw_rec).strip() != "":
+        try:
+            rec_total = float(raw_rec)
+            extended_req = bool(candidate.get("payoff_requires_extension"))
+            max_cap = EXTENDED_MAX_TOTAL_SEC if extended_req else SWEET_SPOT_MAX_TOTAL_SEC
+            total_sec = round(clamp(rec_total, SWEET_SPOT_MIN_TOTAL_SEC, max_cap), 2)
+            hook_sec = round(max(MIN_HOOK_DURATION_SEC, total_sec - outro), 2)
+            rationale = str(candidate.get("duration_rationale") or "").strip()
+            if not rationale:
+                rationale = (
+                    "Extended slightly for emotional lyric payoff."
+                    if extended_req and total_sec > SWEET_SPOT_MAX_TOTAL_SEC
+                    else "Sized inside 7–15s retention sweet spot for completion and seamless looping."
+                )
+            return {
+                "target_total_duration_sec": round(hook_sec + outro, 2),
+                "hook_duration_sec": hook_sec,
+                "outro_duration_sec": round(outro, 2),
+                "payoff_requires_extension": bool(extended_req and (hook_sec + outro) > SWEET_SPOT_MAX_TOTAL_SEC),
+                "duration_rationale": rationale,
+                "duration_source": "gemini_retention_plan",
+            }
+        except (TypeError, ValueError):
+            pass
+
+    # 2. Deterministic retention heuristic (when Gemini is unavailable or candidate is an override).
+    energy = str(candidate.get("energy_level") or "mid").strip().lower()
+    mood = str(candidate.get("mood_hint") or "").strip().lower()
+    hint = str(candidate.get("hook_lyrics_hint") or "").strip()
+    words = [w for w in re.split(r"\s+", hint) if w]
+    clauses = [c.strip() for c in re.split(r"[,;/\n]+", hint) if c.strip()]
+    word_count = len(words)
+    slow_story = energy == "moody" or any(
+        tok in mood for tok in ("story", "narrative", "slow", "aching", "longing", "heartbreak", "catharsis")
+    )
+
+    if word_count >= 18 and len(clauses) >= 3 and slow_story:
+        total_sec = 17.0
+        extended = True
+        rationale = f"Extended to {total_sec:.1f}s because the {word_count}-word multi-line lyric needs room for its payoff."
+    elif energy == "upbeat" or (word_count > 0 and word_count <= 7):
+        total_sec = 10.5
+        extended = False
+        rationale = "Tight 10.5s punchy hook optimized for high completion and seamless replay loop."
+    elif slow_story:
+        total_sec = 14.2
+        extended = False
+        rationale = "Atmospheric 14.2s hook stays inside the 7–15s sweet spot while letting the emotional phrase breathe."
+    else:
+        total_sec = 12.6
+        extended = False
+        rationale = "Balanced 12.6s hook inside the 7–15s retention sweet spot for lyric clarity and looping."
+
+    total_sec = clamp(total_sec, SWEET_SPOT_MIN_TOTAL_SEC, EXTENDED_MAX_TOTAL_SEC if extended else SWEET_SPOT_MAX_TOTAL_SEC)
+    hook_sec = round(max(MIN_HOOK_DURATION_SEC, total_sec - outro), 2)
+    return {
+        "target_total_duration_sec": round(hook_sec + outro, 2),
+        "hook_duration_sec": hook_sec,
+        "outro_duration_sec": round(outro, 2),
+        "payoff_requires_extension": extended,
+        "duration_rationale": rationale,
+        "duration_source": "retention_heuristic",
+    }
+
+
 def run(
     history_path: Path = Path("history.json"),
     tmp_dir: Path = Path("output/.tmp"),
     gemini_api_key: str = "",
     yt_cookies: str = "",
     posted_history_path: Path = DEFAULT_POSTED_HISTORY_PATH,
+    outro_duration_sec: float = DEFAULT_OUTRO_DURATION_SEC,
 ) -> dict:
-    """Pick a fresh trending track, download via yt-dlp + YT_COOKIES, and extract 15–18s hook WAV."""
+    """Pick a fresh trending track, choose optimal retention duration, and extract hook WAV."""
     tmp_dir.mkdir(parents=True, exist_ok=True)
     history = load_json(history_path, default={"version": 1, "reels": []})
     posted_history_data = load_posted_history(posted_history_path)
     used_keys = _used_song_keys(history)
 
-    hook_duration = clamp(float(os.getenv("HOOK_DURATION_SEC", "17") or 17), 15.0, 18.0)
+    env_hook_override = os.getenv("HOOK_DURATION_SEC", "").strip()
     forced_start_raw = os.getenv("AUDIO_START_SEC", "").strip()
     forced_start = max(0.0, float(forced_start_raw)) if forced_start_raw else None
 
@@ -552,6 +663,12 @@ def run(
             errors.append(f"{candidate.get('title')}: duplicate ({dup_reason})")
             continue
         try:
+            dur_plan = _choose_optimal_reel_duration(
+                candidate,
+                outro_sec=outro_duration_sec,
+                env_override=env_hook_override,
+            )
+            hook_duration = dur_plan["hook_duration_sec"]
             dl_meta = _download_track(candidate, yt_cookies=yt_cookies, tmp_dir=tmp_dir, idx=idx)
             resolved_check = {
                 "title": str(candidate.get("title") or dl_meta["video_title"]).strip(),
@@ -601,8 +718,18 @@ def run(
                 "youtube_id": dl_meta["youtube_id"],
                 "hook_start_sec": hook_start,
                 "hook_duration_sec": hook_duration,
+                "target_total_duration_sec": dur_plan["target_total_duration_sec"],
+                "payoff_requires_extension": dur_plan["payoff_requires_extension"],
+                "duration_rationale": dur_plan["duration_rationale"],
+                "duration_source": dur_plan["duration_source"],
                 "raw_audio_path": str(hook_wav),
             }
+            print(
+                f"[trend_scout] Retention duration chosen: total={dur_plan['target_total_duration_sec']:.2f}s "
+                f"(hook={hook_duration:.2f}s + outro={dur_plan['outro_duration_sec']:.2f}s, "
+                f"extended={dur_plan['payoff_requires_extension']}, source={dur_plan['duration_source']}) — "
+                f"{dur_plan['duration_rationale']}"
+            )
             print(
                 f"[trend_scout] Hook extracted: '{title}' by {artist} "
                 f"({result['language']}, {hook_start:.1f}s -> {hook_start + hook_duration:.1f}s)"

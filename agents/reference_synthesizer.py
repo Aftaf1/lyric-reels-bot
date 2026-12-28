@@ -529,7 +529,6 @@ def _synthesize_with_gemini(
             {
                 "file": r["filename"],
                 "aspect": r["specs"]["aspect_ratio"],
-                "duration_sec": r["specs"]["duration_sec"],
                 "avg_cut_sec": r["avg_cut_length_sec"],
                 "brightness": r["brightness"],
                 "contrast": r["contrast"],
@@ -541,7 +540,9 @@ def _synthesize_with_gemini(
             "You are synthesizing a unified `master_playbook` across MULTIPLE viral lyric Reel reference videos.\n"
             "Ignore any mobile screen-recording UI (status bars, Like/Comment/Share buttons, handles, captions, nav bars).\n"
             "Do NOT clone any single video—synthesize the BEST shared qualities across ALL references into one cohesive quality bar.\n"
-            f"Reference technical stats across {len(ref_entries)} clip(s): {compact_refs}\n"
+            "STRICT STYLE-ONLY RULE: Use these references strictly for visual style (framing, typography, color grading, "
+            "grain, vignette, transitions, cut pacing). Do NOT copy, estimate, or mirror their total video duration.\n"
+            f"Reference visual/pacing stats across {len(ref_entries)} clip(s): {compact_refs}\n"
             f"Aggregate averages: {tech_stats}\n"
             "Default framing MUST remain full-bleed `full_9_16` (zero black-bar letterboxing).\n"
             "Return ONLY valid JSON with these exact keys:\n"
@@ -671,9 +672,16 @@ def run(
     playbook["source_count"] = len(ref_entries)
     playbook["default_aspect_ratio_mode"] = "full_9_16"
     playbook["target_score_threshold"] = 9.3
+    playbook["duration_policy"] = "style_only_ignore_reference_total_duration"
     playbook["technical_stats"] = tech_stats
+    # Strip total video duration so reference clip length is never mirrored downstream;
+    # cut pacing is preserved via avg_cut_length_sec.
     playbook["references_analyzed"] = [
-        {k: v for k, v in r.items() if k != "keyframes"} for r in ref_entries
+        {
+            **{k: v for k, v in r.items() if k not in {"keyframes", "specs"}},
+            "specs": {sk: sv for sk, sv in (r.get("specs") or {}).items() if sk != "duration_sec"},
+        }
+        for r in ref_entries
     ]
 
     if synth and isinstance(synth.get("synthesized_traits"), dict):

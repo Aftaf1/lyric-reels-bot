@@ -1,6 +1,7 @@
 """Agent 3: Metaphor Analyst.
 
-Breaks the 15–18s audio hook into 5–6 tightly timed lyric phrases (1.5–3s each),
+Breaks the retention-planned audio hook into 3–6 tightly timed lyric phrases
+(scaled to the chosen hook length, defaulting to the 7–15s Reel sweet spot),
 defaulting to Romanized lyrics (e.g., Hinglish) for non-English songs (using native
 script only when it genuinely elevates visual aesthetics), and translates every
 phrase into a grounded, human-relatable visual metaphor with zero literal clichés
@@ -36,7 +37,17 @@ BANNED_CLICHE_TERMS = [
 ]
 
 
+def target_phrase_count_bounds(hook_duration: float) -> tuple[int, int]:
+    """Return appropriate (min, max) lyric phrase count for a retention-planned hook duration."""
+    if hook_duration < 8.5:
+        return (3, 4)
+    if hook_duration < 12.0:
+        return (4, 5)
+    return (5, 6)
+
+
 def _normalize_phrases(raw_phrases: list[dict], hook_duration: float) -> list[dict]:
+    min_phrases, max_phrases = target_phrase_count_bounds(hook_duration)
     cleaned: list[dict] = []
     for item in raw_phrases:
         if not isinstance(item, dict):
@@ -61,11 +72,11 @@ def _normalize_phrases(raw_phrases: list[dict], hook_duration: float) -> list[di
             }
         )
 
-    cleaned = cleaned[:6]
-    if len(cleaned) < 5:
-        raise ValueError("Need at least 5 lyric phrases.")
+    cleaned = cleaned[:max_phrases]
+    if len(cleaned) < min_phrases:
+        raise ValueError(f"Need at least {min_phrases} lyric phrases for a {hook_duration:.1f}s hook.")
 
-    # Evenly distribute tightly timed phrase windows (1.5–3.5s) across the exact hook duration
+    # Evenly distribute tightly timed phrase windows across the exact hook duration
     n = len(cleaned)
     seg = hook_duration / n
     result = []
@@ -87,7 +98,7 @@ def _normalize_phrases(raw_phrases: list[dict], hook_duration: float) -> list[di
 
 
 def _fallback_metaphor_plan(track_info: dict, critic_feedback: str = "") -> dict:
-    hook_duration = float(track_info.get("hook_duration_sec") or 17.0)
+    hook_duration = float(track_info.get("hook_duration_sec") or 12.0)
     hint = str(track_info.get("hook_lyrics_hint") or "").strip()
     title = str(track_info.get("title") or "Untitled").strip()
     lang = str(track_info.get("language") or "Hindi").strip()
@@ -136,7 +147,11 @@ def _fallback_metaphor_plan(track_info: dict, critic_feedback: str = "") -> dict
         },
     ]
 
-    if hook_duration >= 16.5:
+    if hook_duration < 8.5:
+        base_phrases = base_phrases[:3]
+    elif hook_duration < 10.5:
+        base_phrases = base_phrases[:4]
+    elif hook_duration >= 16.5:
         base_phrases.append(
             {
                 "lyric": "Phir se chal pade bina kahe",
@@ -193,8 +208,9 @@ def run(
     critic_feedback: str = "",
     attempt: int = 1,
 ) -> dict:
-    """Produce 5–6 tightly timed Romanized phrases with human-relatable visual metaphors."""
-    hook_duration = float(track_info.get("hook_duration_sec") or 17.0)
+    """Produce tightly timed Romanized phrases scaled to the retention-planned hook duration."""
+    hook_duration = float(track_info.get("hook_duration_sec") or 12.0)
+    min_phrases, max_phrases = target_phrase_count_bounds(hook_duration)
     raw_audio_path = Path(track_info["raw_audio_path"]) if track_info.get("raw_audio_path") else None
     language = str(track_info.get("language") or "Auto")
 
@@ -208,7 +224,7 @@ def run(
         "You are a poetic music-video metaphor analyst for @lyrisongs.\n"
         f"Track: '{track_info.get('title')}' by {track_info.get('artist')} ({language}, mood: {track_info.get('mood_hint')}).\n"
         f"Hook duration: {hook_duration:.2f}s. Hint: {track_info.get('hook_lyrics_hint', '')}.\n"
-        "Break this 15–18s hook into 5 or 6 tightly timed short caption phrases (about 1.5–3.2s each).\n"
+        f"Break this {hook_duration:.1f}s hook into {min_phrases} or {max_phrases} tightly timed short caption phrases (about 1.6–3.2s each).\n"
         "LANGUAGE & SCRIPT RULE:\n"
         "- Default strictly to ROMANIZED lyrics (e.g., Hinglish, romanized Punjabi/Tamil) for ALL non-English songs.\n"
         "- Use native script ONLY if it truly elevates the Reel's visual artistry (otherwise set script_mode='romanized').\n"

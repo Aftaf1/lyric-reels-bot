@@ -290,7 +290,7 @@ def run(
             if cand_brand in {"minimal_watermark", "watermark_plus_credit"}:
                 chosen_branding = cand_brand
             cams = data.get("camera_sequence")
-            if isinstance(cams, list) and len(cams) >= 4:
+            if isinstance(cams, list) and len(cams) >= 3:
                 requested_cameras = [str(c) for c in cams]
             rationale = str(data.get("rationale") or rationale).strip()
             source = f"gemini:{model}"
@@ -333,6 +333,8 @@ def run(
         "art_style_summary": custom_art_style,
         "color_palette": chosen_palette,
         "originality_mode": "custom_song_tailored_from_benchmark",
+        "duration_policy": "retention_planned_per_track_ignore_reference_total_duration",
+        "target_total_duration_sec": track_info.get("target_total_duration_sec"),
         "aspect_ratio_mode": chosen_aspect,
         "show_rotate_icon": chosen_aspect == "rotated_16_9",
         "rotate_icon_sec": 1.0 if chosen_aspect == "rotated_16_9" else 0.0,

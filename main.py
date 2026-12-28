@@ -373,6 +373,7 @@ def main() -> int:
         )
         master_playbook = synth_result.get("master_playbook") or load_json(master_playbook_path, default={}) or {}
         reference_keyframes: list[str] = list(synth_result.get("reference_keyframes") or [])
+        reference_videos: list[str] = list(synth_result.get("reference_videos") or [])
 
         # 1b. Viral Reel Scout (daily cron only, strict 8.8/10 style gate)
         scout_summary: dict[str, Any] = {}
@@ -571,6 +572,7 @@ def main() -> int:
                     master_playbook=master_playbook,
                     render_config=render_config,
                     reference_keyframes=reference_keyframes,
+                    reference_videos=reference_videos,
                     out_frames_dir=cand_frames_dir,
                     gemini_api_key=gemini_api_key,
                     attempt=r_attempt,

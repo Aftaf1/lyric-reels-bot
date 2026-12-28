@@ -608,6 +608,7 @@ def run(
             "playbook_path": str(playbook_out_path),
             "master_playbook": existing_playbook,
             "reference_keyframes": [],
+            "reference_videos": [],
         }
 
     print(f"[ref_synth] Ingesting {len(all_videos)} reference video(s) from {references_dir} + Drive...")
@@ -639,6 +640,7 @@ def run(
                     "letterbox_fraction": stats["letterbox_fraction"],
                     "dominant_hex": stats["dominant_hex"],
                     "keyframes": [str(p) for p in kfs],
+                    "video_path": str(vp),
                 }
             )
         except Exception as exc:  # noqa: BLE001
@@ -654,6 +656,7 @@ def run(
             "playbook_path": str(playbook_out_path),
             "master_playbook": existing_playbook,
             "reference_keyframes": [],
+            "reference_videos": [],
         }
 
     tech_stats = {
@@ -674,11 +677,11 @@ def run(
     playbook["target_score_threshold"] = 9.3
     playbook["duration_policy"] = "style_only_ignore_reference_total_duration"
     playbook["technical_stats"] = tech_stats
-    # Strip total video duration so reference clip length is never mirrored downstream;
+    # Strip total video duration and local paths so reference clip length is never mirrored downstream;
     # cut pacing is preserved via avg_cut_length_sec.
     playbook["references_analyzed"] = [
         {
-            **{k: v for k, v in r.items() if k not in {"keyframes", "specs"}},
+            **{k: v for k, v in r.items() if k not in {"keyframes", "specs", "video_path"}},
             "specs": {sk: sv for sk, sv in (r.get("specs") or {}).items() if sk != "duration_sec"},
         }
         for r in ref_entries
@@ -719,9 +722,23 @@ def run(
         f"(avg_cut={tech_stats['avg_cut_length_sec']}s, brightness={tech_stats['avg_brightness']}, "
         f"contrast={tech_stats['avg_contrast']}, source={playbook['synthesis_source']})"
     )
+    # Order reference videos so the critic's ~20s slice picks a clean, dynamic clip first.
+    ranked_videos = [
+        str(r["video_path"])
+        for r in sorted(
+            ref_entries,
+            key=lambda x: (
+                float(x.get("letterbox_fraction") or 0.0),
+                abs(float(x.get("avg_cut_length_sec") or 2.4) - 2.4),
+                -min(float((x.get("specs") or {}).get("duration_sec") or 0.0), 20.0),
+            ),
+        )
+        if r.get("video_path") and Path(str(r["video_path"])).exists()
+    ]
     return {
         "source_count": len(ref_entries),
         "playbook_path": str(playbook_out_path),
         "master_playbook": playbook,
         "reference_keyframes": [str(p) for p in top_kfs],
+        "reference_videos": ranked_videos,
     }

@@ -725,6 +725,228 @@ def verify_rendered_audio_lyrics(
         wav_path.unlink(missing_ok=True)
 
 
+MAX_GEMINI_VIDEO_UPLOAD_BYTES = 25 * 1024 * 1024
+DEFAULT_VIDEO_POLL_TIMEOUT_SEC = 90
+REF_VIDEO_SLICE_MAX_SEC = 20.0
+DENSE_FALLBACK_KEYFRAME_COUNT = 10
+
+
+def _estimate_video_cut_count(video_path: Path, duration_sec: float) -> tuple[int, float]:
+    """Estimate scene cuts and average shot duration via FFmpeg scene score."""
+    import shutil
+    import subprocess
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or not video_path.exists() or duration_sec <= 0.5:
+        return 0, round(max(0.0, duration_sec), 2)
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-nostats",
+                "-i",
+                str(video_path),
+                "-vf",
+                "select='gt(scene,0.25)',showinfo",
+                "-f",
+                "null",
+                "-",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=45,
+        )
+        pts = [float(m) for m in re.findall(r"pts_time:([0-9.]+)", proc.stderr or "")]
+        cuts: list[float] = []
+        for t in pts:
+            if not cuts or (t - cuts[-1]) >= 0.4:
+                cuts.append(t)
+        shot_count = max(1, len(cuts) + 1)
+        return len(cuts), round(duration_sec / shot_count, 2)
+    except Exception:  # noqa: BLE001
+        return 0, round(max(0.0, duration_sec), 2)
+
+
+def _prepare_reference_video_slice(
+    reference_videos: list[str] | None,
+    out_dir: Path,
+    max_sec: float = REF_VIDEO_SLICE_MAX_SEC,
+    max_bytes: int = MAX_GEMINI_VIDEO_UPLOAD_BYTES,
+) -> tuple[Path | None, float, str]:
+    """Trim and transcode the top Google Drive reference clip to a compact <=20s MP4 slice for File API upload."""
+    import shutil
+    import subprocess
+
+    candidates = [Path(p) for p in (reference_videos or []) if p and Path(p).exists() and Path(p).stat().st_size > 20_000]
+    if not candidates:
+        return None, 0.0, "no real reference MP4 path available"
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return None, 0.0, "ffmpeg not found for trimming reference slice"
+
+    src = candidates[0]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / "ref_slice_20s.mp4"
+    dest.unlink(missing_ok=True)
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-nostats",
+                "-loglevel",
+                "error",
+                "-i",
+                str(src),
+                "-t",
+                f"{max_sec:.2f}",
+                "-vf",
+                "scale='min(720,iw)':-2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "28",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "96k",
+                "-movflags",
+                "+faststart",
+                str(dest),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+        if proc.returncode != 0 or not dest.exists() or dest.stat().st_size < 20_000:
+            dest.unlink(missing_ok=True)
+            err = (proc.stderr or "").strip()[:180]
+            return None, 0.0, f"ffmpeg trim failed for {src.name}: {err or 'empty output'}"
+        if dest.stat().st_size > max_bytes:
+            sz_mb = dest.stat().st_size / (1024 * 1024)
+            dest.unlink(missing_ok=True)
+            return None, 0.0, f"trimmed reference slice exceeds size limit ({sz_mb:.1f} MB > {max_bytes / (1024 * 1024):.1f} MB)"
+        return dest, max_sec, ""
+    except Exception as exc:  # noqa: BLE001
+        dest.unlink(missing_ok=True)
+        return None, 0.0, f"reference slice error ({type(exc).__name__}: {exc})"
+
+
+def _delete_gemini_file_safely(client: Any, uploaded: Any) -> None:
+    if client is None or uploaded is None:
+        return
+    try:
+        client.files.delete(name=uploaded.name)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _is_retryable_or_fallback_upload_error(exc: Exception) -> str:
+    low = str(exc).lower()
+    if isinstance(exc, TimeoutError) or "timed out" in low or "timeout" in low:
+        return "timeout"
+    if any(k in low for k in ("429", "resource_exhausted", "rate limit", "quota", "too many requests")):
+        return "rate_limit"
+    if any(k in low for k in ("too large", "payload", "size limit", "413")):
+        return "size_limit"
+    return "upload_error"
+
+
+def _build_rubric_prompt(
+    *,
+    mode_header: str,
+    master_playbook: dict,
+    track_info: dict | None,
+    lyrics_meta: dict,
+    lyric_texts: list[str],
+    audio_lyric_check: dict,
+    aspect_mode: str,
+    actual_dur: float,
+    motion_delta: float,
+    cut_count: int,
+    avg_shot_sec: float,
+    lb_detected: bool,
+    hard_failures: list[str],
+    target_score: float,
+) -> str:
+    return (
+        "You are a ruthless senior Creative Director & Blind Parity Video Critic for @lyrisongs.\n"
+        f"{mode_header}\n\n"
+        "Ignore phone status bars or Instagram UI chrome on reference screen recordings.\n"
+        f"Synthesized master_playbook traits (reference only): {master_playbook.get('synthesized_traits')}\n"
+        f"Track: {(track_info or {}).get('title', 'unknown')} — {(track_info or {}).get('artist', 'unknown')} ({(track_info or {}).get('language', 'unknown')})\n"
+        f"On-screen lyrics (from {lyrics_meta.get('source', 'unknown')}): {lyric_texts}\n"
+        f"Audio-to-Lyric QA result: verified={audio_lyric_check.get('verified')}, failed={audio_lyric_check.get('failed')}, "
+        f"reason='{audio_lyric_check.get('reason', '')}'\n"
+        f"Measured specs: aspect_mode={aspect_mode}, duration={actual_dur:.2f}s, "
+        f"frame_motion_delta={motion_delta}, scene_cuts={cut_count}, avg_shot_sec={avg_shot_sec:.2f}s, "
+        f"letterbox_detected={lb_detected}\n"
+        f"Deterministic hard failures so far: {hard_failures}\n\n"
+        "CRITICAL VIDEO PARITY & HARD-FAIL RULES "
+        f"(approval requires score >= {target_score}/10 AND indistinguishable_from_reference == true AND zero blocking failures):\n"
+        "1. OVERALL VIDEO STYLE PARITY: Compare our RENDERED Reel directly against the REFERENCE for:\n"
+        "   - actual motion fluidity, transitions, and cut pacing (smooth beat-synced energy vs static slides)\n"
+        "   - kinetic typography timing and active-word highlight rhythm\n"
+        "   - beat/lyric sync and audio mix (vocal clarity, music balance, clean fades — zero garbled Punjabi/Hindi/English lyrics)\n"
+        "   - collage/art layering (multi-plane cutouts, illustrated/editorial elements, framed compositions — NOT raw plain backgrounds)\n"
+        "   - textured overlays (paper grain, halftone, film burns, dust, tactile analog overlays)\n"
+        "   - editorial mixed-font script+serif typography (intentional hierarchy combining script/italic accent words + serif/sans display — NOT plain centered subtitle captions)\n"
+        "   - visual depth (foreground/midground/background separation, atmospheric lighting, shadows)\n"
+        "   - final white fade-out outro polish (ensure NO persistent bottom @lyrisongs watermark bleeds through the white outro card).\n"
+        "2. HARD FAIL — FLAT STOCK B-ROLL: If our render looks like generic stock B-roll/plain AI scenery with centered static subtitle-style text "
+        "instead of layered editorial/collage motion graphics like the reference, set `looks_like_flat_stock_broll: true`, "
+        "`indistinguishable_from_reference: false`, and score `editorial_collage_layering` <= 5.5.\n"
+        "3. HARD FAIL — STATIC SUBTITLES: If our typography looks like flat centered subtitle text rather than expressive mixed-font editorial typography, "
+        "set `flat_static_subtitles: true`, `indistinguishable_from_reference: false`, and score `mixed_font_typography_and_depth` <= 5.8.\n"
+        "4. ZERO TOLERANCE for letterboxing/black bars, clipped/overlapping text, or garbled/repeated/mismatched Hindi/Punjabi/English lyrics.\n"
+        "5. Do NOT inflate scores! If a viewer could immediately tell ours is a lower-craft automated render vs the reference, "
+        "score honestly (typically 5–7.5 for flat stock B-roll) and set `indistinguishable_from_reference: false`.\n"
+        "- Suggest concrete safe JSON keys in `config_patch` (allowed keys ONLY: aspect_ratio_mode, cross_dissolve_sec, grain_strength, vignette_strength, glow_intensity, light_leak_opacity, scrim_opacity, font_size_scale, word_gap_em, active_word_scale, ken_burns_zoom, particle_count, outro_duration_sec, phrase_max_words, hook_micro_duration_sec).\n"
+        "- Allowed `target_files` ONLY: agents/lyric_sync.py, agents/renderer.py, agents/creative_director.py, agents/hook_specialist.py, agents/metaphor_analyst.py, remotion/src/LyricReel.tsx, remotion/src/Root.tsx, remotion/src/types.ts.\n\n"
+        "Return ONLY valid JSON:\n"
+        "{\n"
+        '  "score": 6.2,\n'
+        '  "indistinguishable_from_reference": false,\n'
+        '  "looks_like_flat_stock_broll": true,\n'
+        '  "flat_static_subtitles": true,\n'
+        '  "has_editorial_collage_layering": false,\n'
+        '  "has_mixed_font_script_serif": false,\n'
+        '  "outro_watermark_clean": true,\n'
+        '  "blind_parity_notes": "direct comparison of REFERENCE vs RENDERED motion, transitions, typography timing, beat/lyric sync, audio mix, and vibe",\n'
+        '  "dimension_scores": {\n'
+        '    "framing_full_9_16": 9.0,\n'
+        '    "lyric_accuracy_clarity": 7.0,\n'
+        '    "motion_pacing_energy": 6.5,\n'
+        '    "editorial_collage_layering": 4.5,\n'
+        '    "mixed_font_typography_and_depth": 5.0,\n'
+        '    "active_word_highlight_timing": 6.5,\n'
+        '    "color_grading_and_outro_polish": 7.0\n'
+        "  },\n"
+        '  "clipped_or_overlapping_text": false,\n'
+        '  "letterbox_visible": false,\n'
+        '  "garbled_or_repeated_lyrics": false,\n'
+        '  "penalties": [],\n'
+        '  "issues": [],\n'
+        '  "summary": "2-sentence brutally honest overall critique",\n'
+        '  "config_patch": {},\n'
+        '  "needs_code_edit": true,\n'
+        '  "target_files": ["remotion/src/LyricReel.tsx"],\n'
+        f'  "code_edit_instructions": "exact layering/typography/motion/sync changes needed to reach >= {target_score}/10 true visual parity"\n'
+        "}"
+    )
+
+
 def run_vision_critic(
     video_path: Path,
     render_result: dict,
@@ -739,10 +961,21 @@ def run_vision_critic(
     attempt: int = 1,
     target_score: float = 9.3,
     track_info: dict | None = None,
+    reference_videos: list[str] | None = None,
 ) -> dict:
-    """Real multimodal Vision Critic performing image-to-image reference parity, flat B-roll gating, and rendered audio lyric checks."""
+    """Real multimodal Video & Vision Critic evaluating overall video via Gemini File API (with dense 8-12 keyframe fallback)."""
+    import os
     from PIL import Image
-    from agents.utils import extract_json_object, gemini_model_candidates, has_mojibake, load_json, make_gemini_client, normalize_key, read_utf8_text
+    from agents.utils import (
+        extract_json_object,
+        gemini_model_candidates,
+        has_mojibake,
+        load_json,
+        make_gemini_client,
+        normalize_key,
+        read_utf8_text,
+        upload_and_wait_gemini_file,
+    )
 
     video = (render_result or {}).get("video") or {}
     actual_dur = float(video.get("duration_sec") or 0.0)
@@ -755,6 +988,7 @@ def run_vision_critic(
     aspect_mode = str(props.get("aspectRatioMode") or "full_9_16")
     lb_detected, lb_frac = _detect_letterbox_on_frames(reel_frames, check_count=4)
     motion_delta = _measure_frame_motion(reel_frames, check_count=4)
+    cut_count, avg_shot_sec = _estimate_video_cut_count(video_path, actual_dur)
 
     hard_failures: list[str] = []
     penalties: list[str] = []
@@ -862,7 +1096,7 @@ def run_vision_critic(
         code_edit_instructions += " Fix audio transcription language/romanization so on-screen lyrics match the actual sung/spoken rendered audio without garbled words."
         score_caps.append(float(audio_lyric_check.get("score_cap") or 7.0))
 
-    # Baseline deterministic scores (offline ceiling stays < 9.3 because true image-to-image parity requires Gemini Vision + real ref keyframes)
+    # Baseline deterministic scores (offline ceiling stays < 9.3 because true parity requires Gemini multimodal review)
     det_dims = {
         "framing_full_9_16": 9.2 if (aspect_mode == "full_9_16" and not lb_detected) else 5.5,
         "lyric_accuracy_clarity": 8.9 if (not dup_pairs and not bad_lyric_tokens and phrases and not audio_lyric_check.get("failed")) else 5.0,
@@ -875,211 +1109,304 @@ def run_vision_critic(
     score = round(sum(det_dims.values()) / len(det_dims), 1)
     indistinguishable_from_reference = False
     blind_parity_checked = False
+    video_evaluation_used = False
     image_to_image_used = False
+    evaluation_mode = "deterministic_only"
+    video_fallback_reason = ""
+    ref_slice_sec = 0.0
     flat_broll_flagged = False
     static_subtitles_flagged = False
     has_collage_layering: bool | None = None
     has_mixed_font_typo: bool | None = None
-    summary = "Deterministic vision, layering, and audio-lyric checks completed (image-to-image Blind Parity Check not run)."
+    summary = "Deterministic vision, layering, and audio-lyric checks completed (multimodal parity check not run)."
     source = "deterministic_vision_critic"
 
-    # 2. True Image-to-Image Side-by-Side Gemini Vision Comparison (2–3 real Drive ref keyframes vs 2–3 rendered keyframes)
-    selected_ref_paths = _select_diverse_keyframes(reference_keyframes, max_count=3)
-    selected_render_paths = _select_interior_rendered_keyframes(reel_frames, max_count=3)
+    lyric_texts = [str(p.get("text") or "") for p in phrases]
+    max_upload_mb = max(5, int(os.getenv("CRITIC_MAX_VIDEO_MB", "25") or 25))
+    max_upload_bytes = max_upload_mb * 1024 * 1024
+    poll_timeout_sec = max(20, int(os.getenv("CRITIC_VIDEO_TIMEOUT_SEC", str(DEFAULT_VIDEO_POLL_TIMEOUT_SEC)) or DEFAULT_VIDEO_POLL_TIMEOUT_SEC))
 
-    if gemini_api_key and selected_render_paths and not selected_ref_paths:
-        msg = "No real Google Drive reference keyframes available on disk for true image-to-image side-by-side comparison."
-        hard_failures.append(msg)
-        penalties.append("MISSING_REF_KEYFRAMES")
-        issues.append(msg)
-        score_caps.append(7.5)
-    elif gemini_api_key and selected_render_paths and selected_ref_paths:
-        try:
-            client = make_gemini_client(gemini_api_key)
-            rendered_imgs = [Image.open(p).convert("RGB") for p in selected_render_paths]
-            ref_imgs = [Image.open(p).convert("RGB") for p in selected_ref_paths]
-            image_to_image_used = True
-            lyric_texts = [str(p.get("text") or "") for p in phrases]
-            prompt = (
-                "You are a ruthless senior Creative Director & Blind Parity Vision Critic for @lyrisongs.\n"
-                "Below you are given REAL side-by-side images labeled individually:\n"
-                f"- {len(ref_imgs)} REFERENCE KEYFRAME(S) extracted directly from our downloaded Google Drive viral benchmark videos.\n"
-                f"- {len(rendered_imgs)} RENDERED KEYFRAME(S) extracted from OUR generated 9:16 Reel.\n\n"
-                "Ignore phone status bars or Instagram UI chrome on reference screen recordings.\n"
-                f"Synthesized master_playbook traits (reference only): {master_playbook.get('synthesized_traits')}\n"
-                f"Track: {(track_info or {}).get('title', 'unknown')} — {(track_info or {}).get('artist', 'unknown')} ({(track_info or {}).get('language', 'unknown')})\n"
-                f"On-screen lyrics (from {lyrics_meta.get('source', 'unknown')}): {lyric_texts}\n"
-                f"Audio-to-Lyric QA result: verified={audio_lyric_check.get('verified')}, failed={audio_lyric_check.get('failed')}, "
-                f"reason='{audio_lyric_check.get('reason', '')}'\n"
-                f"Measured specs: aspect_mode={aspect_mode}, duration={actual_dur:.2f}s, frame_motion_delta={motion_delta}, letterbox_detected={lb_detected}\n"
-                f"Deterministic hard failures so far: {hard_failures}\n\n"
-                "CRITICAL SIDE-BY-SIDE VISUAL PARITY & HARD-FAIL RULES "
-                f"(approval requires score >= {target_score}/10 AND indistinguishable_from_reference == true AND zero blocking failures):\n"
-                "1. IMAGE-TO-IMAGE STYLE PARITY: Directly compare our RENDERED keyframes against the REFERENCE keyframes for:\n"
-                "   - collage/art layering (multi-plane cutouts, illustrated/editorial elements, framed compositions — NOT raw plain backgrounds)\n"
-                "   - textured overlays (paper grain, halftone, film burns, dust, tactile analog overlays)\n"
-                "   - editorial mixed-font script+serif typography (intentional hierarchy combining script/italic accent words + serif/sans display — NOT plain centered subtitle captions)\n"
-                "   - visual depth (foreground/midground/background separation, atmospheric lighting, shadows)\n"
-                "   - dynamic motion feel vs static slides.\n"
-                "2. HARD FAIL — FLAT STOCK B-ROLL: If our render looks like generic stock B-roll/plain AI scenery with centered static subtitle-style text "
-                "instead of layered editorial/collage motion graphics like the reference keyframes, set `looks_like_flat_stock_broll: true`, "
-                "`indistinguishable_from_reference: false`, and score `editorial_collage_layering` <= 5.5.\n"
-                "3. HARD FAIL — STATIC SUBTITLES: If our typography looks like flat centered subtitle text rather than expressive mixed-font editorial typography, "
-                "set `flat_static_subtitles: true`, `indistinguishable_from_reference: false`, and score `mixed_font_typography_and_depth` <= 5.8.\n"
-                "4. ZERO TOLERANCE for letterboxing/black bars, clipped/overlapping text, or garbled/repeated/mismatched Hindi/Punjabi/English lyrics.\n"
-                "5. Do NOT inflate scores! If a viewer could immediately tell ours is a lower-craft automated render vs the reference frames, "
-                "score honestly (typically 5–7.5 for flat stock B-roll) and set `indistinguishable_from_reference: false`.\n"
-                "- Suggest concrete safe JSON keys in `config_patch` (allowed keys ONLY: aspect_ratio_mode, cross_dissolve_sec, grain_strength, vignette_strength, glow_intensity, light_leak_opacity, scrim_opacity, font_size_scale, word_gap_em, active_word_scale, ken_burns_zoom, particle_count, outro_duration_sec, phrase_max_words, hook_micro_duration_sec).\n"
-                "- Allowed `target_files` ONLY: agents/lyric_sync.py, agents/renderer.py, agents/creative_director.py, agents/hook_specialist.py, agents/metaphor_analyst.py, remotion/src/LyricReel.tsx, remotion/src/Root.tsx, remotion/src/types.ts.\n\n"
-                "Return ONLY valid JSON:\n"
-                "{\n"
-                '  "score": 6.2,\n'
-                '  "indistinguishable_from_reference": false,\n'
-                '  "looks_like_flat_stock_broll": true,\n'
-                '  "flat_static_subtitles": true,\n'
-                '  "has_editorial_collage_layering": false,\n'
-                '  "has_mixed_font_script_serif": false,\n'
-                '  "blind_parity_notes": "direct side-by-side comparison of REFERENCE vs RENDERED frames",\n'
-                '  "dimension_scores": {\n'
-                '    "framing_full_9_16": 9.0,\n'
-                '    "lyric_accuracy_clarity": 7.0,\n'
-                '    "motion_pacing_energy": 6.5,\n'
-                '    "editorial_collage_layering": 4.5,\n'
-                '    "mixed_font_typography_and_depth": 5.0,\n'
-                '    "active_word_highlight_timing": 6.5,\n'
-                '    "color_grading_and_outro_polish": 7.0\n'
-                "  },\n"
-                '  "clipped_or_overlapping_text": false,\n'
-                '  "letterbox_visible": false,\n'
-                '  "garbled_or_repeated_lyrics": false,\n'
-                '  "penalties": [],\n'
-                '  "issues": [],\n'
-                '  "summary": "2-sentence brutally honest image-to-image critique",\n'
-                '  "config_patch": {},\n'
-                '  "needs_code_edit": true,\n'
-                '  "target_files": ["remotion/src/LyricReel.tsx"],\n'
-                f'  "code_edit_instructions": "exact layering/typography/motion changes needed to reach >= {target_score}/10 true visual parity"\n'
-                "}"
-            )
-            contents: list[Any] = [prompt]
-            for i, img in enumerate(ref_imgs, start=1):
-                contents.append(f"REFERENCE KEYFRAME {i}/{len(ref_imgs)} (real Google Drive viral benchmark):")
-                contents.append(img)
-            for i, img in enumerate(rendered_imgs, start=1):
-                contents.append(f"RENDERED KEYFRAME {i}/{len(rendered_imgs)} (our generated Reel to grade ruthlessly):")
-                contents.append(img)
+    parsed_verdict: dict[str, Any] | None = None
+    verdict_source = ""
+    selected_ref_paths: list[Path] = []
+    selected_render_paths: list[Path] = []
 
-            for model in gemini_model_candidates():
+    # 2a. Primary: Overall Video Evaluation via Gemini File API (full rendered reel.mp4 + <=20s trimmed reference MP4 slice)
+    if gemini_api_key and video_path.exists() and reference_videos:
+        ref_slice_path, slice_sec, slice_err = _prepare_reference_video_slice(
+            reference_videos,
+            out_frames_dir,
+            max_sec=REF_VIDEO_SLICE_MAX_SEC,
+            max_bytes=max_upload_bytes,
+        )
+        reel_size = video_path.stat().st_size
+        if slice_err or ref_slice_path is None:
+            video_fallback_reason = f"reference_slice_unavailable: {slice_err}"
+            print(f"[critic] Video File API skipped ({video_fallback_reason}); falling back to denser keyframes + motion metrics.")
+        elif reel_size > max_upload_bytes:
+            video_fallback_reason = f"size_limit: reel.mp4 is {reel_size / (1024 * 1024):.1f} MB > {max_upload_mb} MB"
+            print(f"[critic] Video File API skipped ({video_fallback_reason}); falling back to denser keyframes + motion metrics.")
+        else:
+            ref_slice_sec = slice_sec
+            try:
+                client = make_gemini_client(gemini_api_key, api_version="v1beta")
+                uploaded_ref = None
+                uploaded_reel = None
                 try:
-                    resp = client.models.generate_content(model=model, contents=contents)
-                    parsed = extract_json_object(getattr(resp, "text", "") or "")
-                    llm_dims = parsed.get("dimension_scores") or {}
-                    for k in det_dims:
-                        if k in llm_dims:
-                            det_dims[k] = round(clamp(float(llm_dims[k]), 0.0, 10.0), 1)
-                    score = round(sum(det_dims.values()) / len(det_dims), 1)
-                    if target_score >= 10.0 and any(v < 10.0 for v in det_dims.values()):
-                        score = min(score, 9.9)
-                    blind_parity_checked = True
-                    indistinguishable_from_reference = parsed.get("indistinguishable_from_reference") is True
+                    print(
+                        f"[critic] Uploading videos to Gemini File API "
+                        f"(ref_slice={ref_slice_path.name} {ref_slice_path.stat().st_size / (1024 * 1024):.2f}MB, "
+                        f"reel={video_path.name} {reel_size / (1024 * 1024):.2f}MB, timeout={poll_timeout_sec}s)..."
+                    )
+                    uploaded_ref = upload_and_wait_gemini_file(client, ref_slice_path, poll_timeout_sec=poll_timeout_sec)
+                    uploaded_reel = upload_and_wait_gemini_file(client, video_path, poll_timeout_sec=poll_timeout_sec)
 
-                    flat_broll_flagged = parsed.get("looks_like_flat_stock_broll") is True
-                    static_subtitles_flagged = parsed.get("flat_static_subtitles") is True
-                    has_collage_layering = parsed.get("has_editorial_collage_layering") is True
-                    has_mixed_font_typo = parsed.get("has_mixed_font_script_serif") is True
-
-                    if flat_broll_flagged:
-                        hard_failures.append(
-                            "Flat stock B-roll hard fail: render lacks layered editorial/collage motion graphics shown in reference keyframes."
-                        )
-                        penalties.append("FLAT_STOCK_BROLL_PENALTY (-2.5)")
-                        issues.append("Replace generic stock B-roll scenes with layered editorial/collage compositions and textured depth overlays.")
-                        score = round(max(0.0, score - 2.5), 1)
-                        score_caps.append(6.5)
-                        indistinguishable_from_reference = False
-                        needs_code_edit = True
-                        for tf in ("remotion/src/LyricReel.tsx", "agents/creative_director.py"):
-                            if tf not in target_files:
-                                target_files.append(tf)
-
-                    if static_subtitles_flagged:
-                        hard_failures.append(
-                            "Static subtitle hard fail: typography reads like plain centered subtitles instead of expressive mixed-font script+serif editorial design."
-                        )
-                        penalties.append("STATIC_SUBTITLES_PENALTY (-2.0)")
-                        issues.append("Upgrade typography to layered mixed-font script+serif editorial styling with kinetic staggered entrances.")
-                        score = round(max(0.0, score - 2.0), 1)
-                        score_caps.append(6.8)
-                        indistinguishable_from_reference = False
-                        needs_code_edit = True
-                        if "remotion/src/LyricReel.tsx" not in target_files:
-                            target_files.append("remotion/src/LyricReel.tsx")
-
-                    if (not has_collage_layering or not has_mixed_font_typo) and not (flat_broll_flagged or static_subtitles_flagged):
-                        missing_traits = []
-                        if not has_collage_layering:
-                            missing_traits.append("collage/art layering + textured overlays")
-                        if not has_mixed_font_typo:
-                            missing_traits.append("editorial mixed-font script+serif typography")
-                        hard_failures.append(f"Reference style layering gap: missing {', '.join(missing_traits)}.")
-                        penalties.append("STYLE_LAYERING_GAP_PENALTY (-1.5)")
-                        score = round(max(0.0, score - 1.5), 1)
-                        score_caps.append(7.5)
-                        indistinguishable_from_reference = False
-                        needs_code_edit = True
-                        if "remotion/src/LyricReel.tsx" not in target_files:
-                            target_files.append("remotion/src/LyricReel.tsx")
-
-                    if parsed.get("clipped_or_overlapping_text") is True:
-                        hard_failures.append("Vision Critic detected clipped or overlapping typography.")
-                        penalties.append("TEXT_CLIP_OVERLAP_PENALTY (-2.0)")
-                        indistinguishable_from_reference = False
-                    if parsed.get("letterbox_visible") is True and "letterbox" not in " ".join(hard_failures).lower():
-                        hard_failures.append("Vision Critic detected visible letterboxing/black bars.")
-                        penalties.append("LETTERBOX_VISIBLE_PENALTY (-2.5)")
-                        config_patch["aspect_ratio_mode"] = "full_9_16"
-                        indistinguishable_from_reference = False
-                    if parsed.get("garbled_or_repeated_lyrics") is True:
-                        hard_failures.append("Vision Critic flagged garbled/repeated/hallucinated lyrics.")
-                        penalties.append("GARBLED_LYRICS_PENALTY (-2.0)")
-                        score_caps.append(7.0)
-                        indistinguishable_from_reference = False
-
-                    penalties.extend(str(x) for x in (parsed.get("penalties") or []) if x)
-                    issues.extend(str(x) for x in (parsed.get("issues") or []) if x)
-                    llm_patch = sanitize_config_patch(parsed.get("config_patch"))
-                    config_patch = {**llm_patch, **config_patch}
-                    if parsed.get("needs_code_edit") is True:
-                        needs_code_edit = True
-                    for tf in (parsed.get("target_files") or []):
-                        if tf not in target_files:
-                            target_files.append(str(tf))
-                    code_edit_instructions = " ".join(
-                        x for x in (code_edit_instructions, str(parsed.get("code_edit_instructions") or "")) if x.strip()
-                    ).strip()
-
-                    parity_notes = str(parsed.get("blind_parity_notes") or "").strip()
-                    if not indistinguishable_from_reference:
-                        msg = f"Blind Parity Check FAILED: {parity_notes or 'Rendered Reel is distinguishable from reference benchmarks.'}"
-                        hard_failures.append(msg)
-                        penalties.append("BLIND_PARITY_FAILED")
-                        issues.append(msg)
-                        needs_code_edit = True
-                        if not target_files:
-                            target_files = ["remotion/src/LyricReel.tsx"]
-                        if not code_edit_instructions:
-                            code_edit_instructions = (
-                                "Replace plain backgrounds/subtitles with layered collage/editorial art direction, textured overlays, "
-                                "mixed-font script+serif typography, depth, and kinetic motion matching the reference keyframes."
-                            )
-
-                    summary = str(parsed.get("summary") or summary).strip()
-                    source = f"gemini_vision:{model}"
-                    break
+                    video_header = (
+                        "Below you are given TWO FULL VIDEOS uploaded via Gemini File API:\n"
+                        f"- REFERENCE VIDEO SLICE (<= {slice_sec:.0f}s from our downloaded Google Drive viral benchmark video).\n"
+                        "- FULL RENDERED REEL (our complete generated 9:16 MP4 WITH AUDIO).\n"
+                        "WATCH BOTH VIDEOS END-TO-END and judge actual motion, transitions, kinetic typography timing, "
+                        "beat/lyric sync, audio mix, outro watermark cleanliness, and overall editorial vibe — not just still frames."
+                    )
+                    prompt = _build_rubric_prompt(
+                        mode_header=video_header,
+                        master_playbook=master_playbook,
+                        track_info=track_info,
+                        lyrics_meta=lyrics_meta,
+                        lyric_texts=lyric_texts,
+                        audio_lyric_check=audio_lyric_check,
+                        aspect_mode=aspect_mode,
+                        actual_dur=actual_dur,
+                        motion_delta=motion_delta,
+                        cut_count=cut_count,
+                        avg_shot_sec=avg_shot_sec,
+                        lb_detected=lb_detected,
+                        hard_failures=hard_failures,
+                        target_score=target_score,
+                    )
+                    contents: list[Any] = [
+                        prompt,
+                        f"REFERENCE VIDEO SLICE (real Google Drive benchmark, <= {slice_sec:.0f}s):",
+                        uploaded_ref,
+                        "FULL RENDERED REEL (our complete output video with audio — grade ruthlessly):",
+                        uploaded_reel,
+                    ]
+                    last_model_err: Exception | None = None
+                    for model in gemini_model_candidates():
+                        try:
+                            resp = client.models.generate_content(model=model, contents=contents)
+                            parsed_verdict = extract_json_object(getattr(resp, "text", "") or "")
+                            verdict_source = f"gemini_video:{model}"
+                            video_evaluation_used = True
+                            evaluation_mode = "video_file_api"
+                            break
+                        except Exception as exc:  # noqa: BLE001
+                            last_model_err = exc
+                            print(f"[critic] Video model '{model}' failed: {exc}")
+                    if parsed_verdict is None and last_model_err is not None:
+                        video_fallback_reason = f"{_is_retryable_or_fallback_upload_error(last_model_err)}: {last_model_err}"
                 except Exception as exc:  # noqa: BLE001
-                    print(f"[critic] Vision model '{model}' failed: {exc}")
-        except Exception as exc:  # noqa: BLE001
-            print(f"[critic] Gemini Vision critic skipped ({exc}); using deterministic checks.")
+                    video_fallback_reason = f"{_is_retryable_or_fallback_upload_error(exc)}: {exc}"
+                    print(f"[critic] Video File API upload/processing failed ({video_fallback_reason}); falling back to denser keyframes + motion metrics.")
+                finally:
+                    _delete_gemini_file_safely(client, uploaded_ref)
+                    _delete_gemini_file_safely(client, uploaded_reel)
+            except Exception as exc:  # noqa: BLE001
+                video_fallback_reason = f"client_error: {exc}"
+                print(f"[critic] Video File API client error ({video_fallback_reason}); falling back to denser keyframes + motion metrics.")
+            finally:
+                if ref_slice_path is not None:
+                    ref_slice_path.unlink(missing_ok=True)
+    elif gemini_api_key and not reference_videos:
+        video_fallback_reason = "no_reference_video_paths"
+
+    # 2b. Fallback: Denser Keyframe Sample (8–12 frames spanning start/middle/end) + deterministic motion/cut metrics
+    if parsed_verdict is None:
+        selected_ref_paths = _select_diverse_keyframes(reference_keyframes, max_count=3)
+        if video_fallback_reason and video_fallback_reason != "no_reference_video_paths":
+            dense_frames = extract_rendered_keyframes(
+                video_path,
+                out_frames_dir / "dense_fallback",
+                actual_dur,
+                count=DENSE_FALLBACK_KEYFRAME_COUNT,
+            )
+            if dense_frames:
+                selected_render_paths = dense_frames[:12]
+                motion_delta = _measure_frame_motion(selected_render_paths, check_count=len(selected_render_paths))
+            else:
+                selected_render_paths = _select_interior_rendered_keyframes(reel_frames, max_count=3)
+            evaluation_mode = "dense_keyframes_fallback"
+        else:
+            selected_render_paths = _select_interior_rendered_keyframes(reel_frames, max_count=3)
+            evaluation_mode = "image_to_image_keyframes"
+
+        if gemini_api_key and selected_render_paths and not selected_ref_paths:
+            msg = "No real Google Drive reference keyframes available on disk for true image-to-image side-by-side comparison."
+            hard_failures.append(msg)
+            penalties.append("MISSING_REF_KEYFRAMES")
+            issues.append(msg)
+            score_caps.append(7.5)
+        elif gemini_api_key and selected_render_paths and selected_ref_paths:
+            try:
+                client = make_gemini_client(gemini_api_key)
+                rendered_imgs = [Image.open(p).convert("RGB") for p in selected_render_paths]
+                ref_imgs = [Image.open(p).convert("RGB") for p in selected_ref_paths]
+                image_to_image_used = True
+                kf_header = (
+                    "Below you are given REAL side-by-side images labeled individually:\n"
+                    f"- {len(ref_imgs)} REFERENCE KEYFRAME(S) extracted directly from our downloaded Google Drive viral benchmark videos.\n"
+                    f"- {len(rendered_imgs)} RENDERED KEYFRAME(S) extracted across start/middle/end of OUR generated 9:16 Reel "
+                    f"(deterministic motion_delta={motion_delta}, scene_cuts={cut_count}, avg_shot_sec={avg_shot_sec:.2f}s)."
+                    + (f"\n(Video File API fallback reason: {video_fallback_reason})" if video_fallback_reason and video_fallback_reason != "no_reference_video_paths" else "")
+                )
+                prompt = _build_rubric_prompt(
+                    mode_header=kf_header,
+                    master_playbook=master_playbook,
+                    track_info=track_info,
+                    lyrics_meta=lyrics_meta,
+                    lyric_texts=lyric_texts,
+                    audio_lyric_check=audio_lyric_check,
+                    aspect_mode=aspect_mode,
+                    actual_dur=actual_dur,
+                    motion_delta=motion_delta,
+                    cut_count=cut_count,
+                    avg_shot_sec=avg_shot_sec,
+                    lb_detected=lb_detected,
+                    hard_failures=hard_failures,
+                    target_score=target_score,
+                )
+                contents = [prompt]
+                for i, img in enumerate(ref_imgs, start=1):
+                    contents.append(f"REFERENCE KEYFRAME {i}/{len(ref_imgs)} (real Google Drive viral benchmark):")
+                    contents.append(img)
+                for i, img in enumerate(rendered_imgs, start=1):
+                    contents.append(f"RENDERED KEYFRAME {i}/{len(rendered_imgs)} (our generated Reel to grade ruthlessly):")
+                    contents.append(img)
+
+                for model in gemini_model_candidates():
+                    try:
+                        resp = client.models.generate_content(model=model, contents=contents)
+                        parsed_verdict = extract_json_object(getattr(resp, "text", "") or "")
+                        verdict_source = f"gemini_vision:{model}"
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[critic] Vision model '{model}' failed: {exc}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[critic] Gemini Vision critic skipped ({exc}); using deterministic checks.")
+
+    # 3. Unified verdict scoring & hard-fail enforcement (applies identically to video mode & dense fallback)
+    if parsed_verdict is not None:
+        llm_dims = parsed_verdict.get("dimension_scores") or {}
+        for k in det_dims:
+            if k in llm_dims:
+                det_dims[k] = round(clamp(float(llm_dims[k]), 0.0, 10.0), 1)
+        score = round(sum(det_dims.values()) / len(det_dims), 1)
+        if target_score >= 10.0 and any(v < 10.0 for v in det_dims.values()):
+            score = min(score, 9.9)
+        blind_parity_checked = True
+        indistinguishable_from_reference = parsed_verdict.get("indistinguishable_from_reference") is True
+
+        flat_broll_flagged = parsed_verdict.get("looks_like_flat_stock_broll") is True
+        static_subtitles_flagged = parsed_verdict.get("flat_static_subtitles") is True
+        has_collage_layering = parsed_verdict.get("has_editorial_collage_layering") is True
+        has_mixed_font_typo = parsed_verdict.get("has_mixed_font_script_serif") is True
+
+        if flat_broll_flagged:
+            hard_failures.append(
+                "Flat stock B-roll hard fail: render lacks layered editorial/collage motion graphics shown in reference."
+            )
+            penalties.append("FLAT_STOCK_BROLL_PENALTY (-2.5)")
+            issues.append("Replace generic stock B-roll scenes with layered editorial/collage compositions and textured depth overlays.")
+            score = round(max(0.0, score - 2.5), 1)
+            score_caps.append(6.5)
+            indistinguishable_from_reference = False
+            needs_code_edit = True
+            for tf in ("remotion/src/LyricReel.tsx", "agents/creative_director.py"):
+                if tf not in target_files:
+                    target_files.append(tf)
+
+        if static_subtitles_flagged:
+            hard_failures.append(
+                "Static subtitle hard fail: typography reads like plain centered subtitles instead of expressive mixed-font script+serif editorial design."
+            )
+            penalties.append("STATIC_SUBTITLES_PENALTY (-2.0)")
+            issues.append("Upgrade typography to layered mixed-font script+serif editorial styling with kinetic staggered entrances.")
+            score = round(max(0.0, score - 2.0), 1)
+            score_caps.append(6.8)
+            indistinguishable_from_reference = False
+            needs_code_edit = True
+            if "remotion/src/LyricReel.tsx" not in target_files:
+                target_files.append("remotion/src/LyricReel.tsx")
+
+        if (not has_collage_layering or not has_mixed_font_typo) and not (flat_broll_flagged or static_subtitles_flagged):
+            missing_traits = []
+            if not has_collage_layering:
+                missing_traits.append("collage/art layering + textured overlays")
+            if not has_mixed_font_typo:
+                missing_traits.append("editorial mixed-font script+serif typography")
+            hard_failures.append(f"Reference style layering gap: missing {', '.join(missing_traits)}.")
+            penalties.append("STYLE_LAYERING_GAP_PENALTY (-1.5)")
+            score = round(max(0.0, score - 1.5), 1)
+            score_caps.append(7.5)
+            indistinguishable_from_reference = False
+            needs_code_edit = True
+            if "remotion/src/LyricReel.tsx" not in target_files:
+                target_files.append("remotion/src/LyricReel.tsx")
+
+        if parsed_verdict.get("outro_watermark_clean") is False:
+            hard_failures.append("Outro watermark check FAILED: persistent bottom @lyrisongs watermark visible on final white outro card.")
+            penalties.append("OUTRO_WATERMARK_PENALTY (-1.5)")
+            issues.append("Hide persistent bottom @lyrisongs watermark cleanly before final white fade-out card.")
+            indistinguishable_from_reference = False
+            needs_code_edit = True
+            if "remotion/src/LyricReel.tsx" not in target_files:
+                target_files.append("remotion/src/LyricReel.tsx")
+
+        if parsed_verdict.get("clipped_or_overlapping_text") is True:
+            hard_failures.append("Vision Critic detected clipped or overlapping typography.")
+            penalties.append("TEXT_CLIP_OVERLAP_PENALTY (-2.0)")
+            indistinguishable_from_reference = False
+        if parsed_verdict.get("letterbox_visible") is True and "letterbox" not in " ".join(hard_failures).lower():
+            hard_failures.append("Vision Critic detected visible letterboxing/black bars.")
+            penalties.append("LETTERBOX_VISIBLE_PENALTY (-2.5)")
+            config_patch["aspect_ratio_mode"] = "full_9_16"
+            indistinguishable_from_reference = False
+        if parsed_verdict.get("garbled_or_repeated_lyrics") is True:
+            hard_failures.append("Vision Critic flagged garbled/repeated/hallucinated lyrics.")
+            penalties.append("GARBLED_LYRICS_PENALTY (-2.0)")
+            score_caps.append(7.0)
+            indistinguishable_from_reference = False
+
+        penalties.extend(str(x) for x in (parsed_verdict.get("penalties") or []) if x)
+        issues.extend(str(x) for x in (parsed_verdict.get("issues") or []) if x)
+        llm_patch = sanitize_config_patch(parsed_verdict.get("config_patch"))
+        config_patch = {**llm_patch, **config_patch}
+        if parsed_verdict.get("needs_code_edit") is True:
+            needs_code_edit = True
+        for tf in (parsed_verdict.get("target_files") or []):
+            if tf not in target_files:
+                target_files.append(str(tf))
+        code_edit_instructions = " ".join(
+            x for x in (code_edit_instructions, str(parsed_verdict.get("code_edit_instructions") or "")) if x.strip()
+        ).strip()
+
+        parity_notes = str(parsed_verdict.get("blind_parity_notes") or "").strip()
+        if not indistinguishable_from_reference:
+            msg = f"Blind Parity Check FAILED: {parity_notes or 'Rendered Reel is distinguishable from reference benchmarks.'}"
+            hard_failures.append(msg)
+            penalties.append("BLIND_PARITY_FAILED")
+            issues.append(msg)
+            needs_code_edit = True
+            if not target_files:
+                target_files = ["remotion/src/LyricReel.tsx"]
+            if not code_edit_instructions:
+                code_edit_instructions = (
+                    "Replace plain backgrounds/subtitles with layered collage/editorial art direction, textured overlays, "
+                    "mixed-font script+serif typography, depth, and kinetic motion matching the reference."
+                )
+
+        summary = str(parsed_verdict.get("summary") or summary).strip()
+        source = verdict_source
 
     ref_videos_synthesized = int((master_playbook or {}).get("source_count") or 0)
     if ref_videos_synthesized < 1:
@@ -1094,7 +1421,7 @@ def run_vision_critic(
 
     if not blind_parity_checked:
         indistinguishable_from_reference = False
-        msg = "Blind Parity Check did not run (Gemini Vision or real reference keyframes unavailable)."
+        msg = "Blind Parity Check did not run (Gemini Vision or real reference media unavailable)."
         hard_failures.append(msg)
         penalties.append("BLIND_PARITY_UNAVAILABLE")
         issues.append(msg)
@@ -1111,15 +1438,16 @@ def run_vision_critic(
         elif not indistinguishable_from_reference:
             score = min(score, round(max(0.0, target_score - 0.1), 1))
 
-    # Apply strict hard-cap ceilings (e.g. <= 7.0 for lyric mismatch/garble, <= 6.5 flat B-roll, <= 6.8 static subtitles).
+    # Apply strict hard-cap ceilings (<= 7.0 lyric mismatch/garble, <= 6.5 flat B-roll, <= 6.8 static subtitles, <= 7.5 missing refs/layering).
     if score_caps:
         score = min(score, min(score_caps))
         indistinguishable_from_reference = False
 
+    reference_parity_used = video_evaluation_used or image_to_image_used
     all_dims_ok = (target_score < 10.0) or all(v >= 10.0 for v in det_dims.values())
     approved = (
         (ref_videos_synthesized >= 1)
-        and image_to_image_used
+        and reference_parity_used
         and (not audio_lyric_check.get("failed"))
         and (not flat_broll_flagged)
         and (not static_subtitles_flagged)
@@ -1129,15 +1457,25 @@ def run_vision_critic(
         and (indistinguishable_from_reference is True)
     )
 
-    # Backfill post-render checks dict for crisp report display
     post_checks = {
         "real_references_synthesized": {
             "passed": ref_videos_synthesized >= 1,
             "detail": f"reference_videos_synthesized={ref_videos_synthesized} (need >= 1)",
         },
+        "video_evaluation_mode": {
+            "passed": video_evaluation_used or image_to_image_used,
+            "detail": (
+                f"mode={evaluation_mode}, ref_slice_sec={ref_slice_sec:.0f}s, "
+                f"motion_delta={motion_delta}, cuts={cut_count}, avg_shot={avg_shot_sec:.2f}s"
+                + (f", fallback='{video_fallback_reason}'" if video_fallback_reason else "")
+            ),
+        },
         "image_to_image_reference_parity": {
-            "passed": image_to_image_used and blind_parity_checked,
-            "detail": f"ref_frames={len(selected_ref_paths)}, rendered_frames={len(selected_render_paths)}, side_by_side={image_to_image_used}",
+            "passed": reference_parity_used and blind_parity_checked,
+            "detail": (
+                f"mode={evaluation_mode}, ref_frames={len(selected_ref_paths)}, "
+                f"rendered_frames={len(selected_render_paths)}, video_upload={video_evaluation_used}"
+            ),
         },
         "no_flat_stock_broll": {
             "passed": (not flat_broll_flagged) and (not static_subtitles_flagged) and (has_collage_layering is not False) and (has_mixed_font_typo is not False),
@@ -1173,7 +1511,7 @@ def run_vision_critic(
         },
         "motion_pacing": {
             "passed": motion_delta >= 0.018 or ref_avg_cut > 3.0,
-            "detail": f"frame_motion_delta={motion_delta} (ref_avg_cut={ref_avg_cut}s)",
+            "detail": f"frame_motion_delta={motion_delta}, cuts={cut_count}, avg_shot={avg_shot_sec:.2f}s (ref_avg_cut={ref_avg_cut}s)",
         },
         "duration_matches_audio": {
             "passed": actual_dur > 0 and expected_dur > 0 and dur_delta <= 0.35,
@@ -1192,8 +1530,8 @@ def run_vision_critic(
                     "blocked (0 real reference videos synthesized)"
                     if ref_videos_synthesized < 1
                     else (
-                        "blocked (missing real reference keyframes)"
-                        if not selected_ref_paths
+                        "blocked (missing real reference keyframes/video)"
+                        if not reference_parity_used
                         else ("not run (Gemini unavailable)" if not blind_parity_checked else "indistinguishable_from_reference=False")
                     )
                 )
@@ -1208,15 +1546,22 @@ def run_vision_critic(
 
     print(
         f"[critic] Vision attempt {attempt}: score={score}/10 (target>={target_score}) "
-        f"refs={ref_videos_synthesized} i2i={image_to_image_used} flat_broll={flat_broll_flagged} "
-        f"audio_lyric_ok={audio_lyric_check.get('verified')} blind_parity={indistinguishable_from_reference} "
-        f"approved={approved} failures={len(hard_failures)} needs_code_edit={needs_code_edit} source={source}"
+        f"mode={evaluation_mode} refs={ref_videos_synthesized} video_eval={video_evaluation_used} i2i={image_to_image_used} "
+        f"flat_broll={flat_broll_flagged} audio_lyric_ok={audio_lyric_check.get('verified')} "
+        f"blind_parity={indistinguishable_from_reference} approved={approved} failures={len(hard_failures)} source={source}"
     )
     return {
         "attempt": attempt,
         "score": score,
         "target_score": target_score,
         "approved": approved,
+        "evaluation_mode": evaluation_mode,
+        "video_evaluation_used": video_evaluation_used,
+        "video_fallback_reason": video_fallback_reason,
+        "reference_video_slice_sec": ref_slice_sec if video_evaluation_used else 0.0,
+        "scene_cut_count": cut_count,
+        "avg_shot_sec": avg_shot_sec,
+        "motion_delta": motion_delta,
         "reference_videos_synthesized": ref_videos_synthesized,
         "image_to_image_used": image_to_image_used,
         "ref_keyframes_compared": len(selected_ref_paths),

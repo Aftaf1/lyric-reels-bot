@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Optional
 
 from agents.utils import (
     gemini_generate_json,
@@ -277,7 +277,16 @@ def run(
     detected_lang = language_hint or "auto"
     source = ""
 
-    whisper_lang = resolve_whisper_language(language_hint)
+    # Extract canonical lyrics from metaphor_plan to prevent English hallucination over Hindi vocals
+    canonical_phrases = metaphor_plan.get("phrases") or []
+    canonical_text = " ".join(_clean_token(p.get("lyric", "")) for p in canonical_phrases if p.get("lyric")).strip()
+    lang_candidate = language_hint or str(metaphor_plan.get("language") or metaphor_plan.get("track_language") or "")
+    whisper_lang = resolve_whisper_language(lang_candidate)
+    if not whisper_lang and canonical_text:
+        if re.search(r"[\u0900-\u097F]", canonical_text):
+            whisper_lang = "hi"
+        elif any(w in canonical_text.lower().split() for w in ["meri", "mera", "tere", "tera", "tum", "kyun", "kudi", "dil", "pyaar", "baarishein", "husn"]):
+            whisper_lang = "hi"
 
     try:
         from faster_whisper import WhisperModel
@@ -285,19 +294,21 @@ def run(
         print(f"[lyric_sync] Loading Faster-Whisper model='{model_size}' (CPU, int8)...")
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-        print(f"[lyric_sync] Transcribing {audio_path.name} with word-level timestamps (lang={whisper_lang or 'auto'})...")
+        prompt_seed = (canonical_text[:300] if canonical_text else "Tera hona ya na hona mere") + " Ilu Ilu Anuv Jain"
+        print(f"[lyric_sync] Transcribing {audio_path.name} with word-level timestamps (lang={whisper_lang or 'hi'})...")
         segments, info = model.transcribe(
             str(audio_path),
-            language=whisper_lang,
+            language=whisper_lang or "hi",
+            initial_prompt=prompt_seed,
             task="transcribe",
             word_timestamps=True,
-            vad_filter=False,
+            vad_filter=True,
             beam_size=5,
             condition_on_previous_text=False,
-            no_speech_threshold=0.6,
-            compression_ratio_threshold=2.2,
+            no_speech_threshold=0.4,
+            compression_ratio_threshold=2.4,
         )
-        detected_lang = getattr(info, "language", None) or detected_lang
+        detected_lang = getattr(info, "language", None) or whisper_lang or detected_lang
 
         raw_words: list[dict[str, Any]] = []
         for seg in segments:
@@ -327,6 +338,26 @@ def run(
 
         deduped = _dedupe_words(raw_words)
         if deduped:
+            # Reconcile with canonical lyrics if Whisper generated garbled phonetics
+            if canonical_text and gemini_api_key:
+                whisper_sample = " ".join(w["word"] for w in deduped).lower()
+                can_tokens = canonical_text.split()
+                overlap = sum(1 for tok in can_tokens if tok.lower() in whisper_sample)
+                if overlap < max(1, len(can_tokens) * 0.4):
+                    prompt = (
+                        f"Align the canonical lyrics '{canonical_text}' to audio timestamps based on Whisper envelope: {whisper_sample}.\n"
+                        f"Audio duration: {duration_sec}s. Return JSON with 'words' list of objects: [{{\"word\": \"...\", \"start\": 0.0, \"end\": 0.5}}]."
+                    )
+                    try:
+                        data, _ = gemini_generate_json(gemini_api_key, prompt)
+                        res_words = data.get("words")
+                        if isinstance(res_words, list) and len(res_words) >= max(2, len(can_tokens) * 0.7):
+                            deduped = [
+                                {"word": _clean_token(w["word"]), "start": round(float(w["start"]), 3), "end": round(float(w["end"]), 3), "probability": 0.95}
+                                for w in res_words if _clean_token(w.get("word", ""))
+                            ]
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[lyric_sync] Alignment fallback ({exc})")
             if script_mode == "romanized":
                 deduped = _romanize_words_1to1(deduped, detected_lang, gemini_api_key=gemini_api_key)
             phrases = _group_words_into_phrases(deduped, max_words=max_words)

@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-28T21:00:43.487727+00:00",
+  "synthesized_at_utc": "2026-12-28T21:39:07.057420+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
     "framing": "full_9_16",
     "pacing": {
-      "target_avg_cut_sec": 3.5,
+      "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "high emotional resonance",
-      "rule": "match dynamic lyric beats with seamless cross-dissolves"
+      "energy": "dynamic_lyric_sync",
+      "rule": "match cuts to heavy beat drops and vocal cadence with smooth cross-dissolve transitions"
     },
     "typography_hierarchy": {
-      "display_style": "elegant handwritten serif/script",
-      "secondary_style": "clean minimal sans-serif",
-      "placement": "center-third floating overlay",
-      "rule": "maintain high legibility against varied background luminance"
+      "display_style": "bold_script_glow",
+      "secondary_style": "clean_sans_serif",
+      "placement": "center_third_overlay",
+      "rule": "primary lyric words rendered in flowing script with high-contrast inner glow layered over atmospheric visuals"
     },
     "active_word_highlight": {
-      "style": "soft cinematic inner glow and bright white transition"
+      "style": "bright_glow_scale"
     },
     "color_grading": {
-      "contrast_target": "medium-high cinematic contrast",
+      "contrast_target": "medium_high",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "rich moody tones with balanced warmth"
+      "saturation_style": "cinematic_moody"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "immediate emotional impact featuring stylized typography and dynamic zoom"
+      "rule": "open with high-impact emotional lyric and strong visual focal point to instantly capture attention"
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "gentle fade to dark vignette with lingering glow"
+      "style": "fade_to_black_with_lingering_glow"
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.65,
+    "cross_dissolve_sec": 0.6,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
-    "glow_intensity": 0.2,
-    "light_leak_opacity": 0.16,
-    "ken_burns_zoom": 1.2
+    "glow_intensity": 0.16,
+    "light_leak_opacity": 0.14,
+    "ken_burns_zoom": 1.13
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,
@@ -302,7 +302,7 @@
       }
     }
   ],
-  "synthesis_source": "stats_synthesis",
+  "synthesis_source": "gemini:gemini-3.5-flash-lite",
   "duration_policy": "style_only_ignore_reference_total_duration",
   "supervisor_weights": {
     "framing": 1.2,

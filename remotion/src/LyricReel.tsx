@@ -37,7 +37,9 @@ function buildGoogleFontsUrl(displayFont: string, bodyFont: string, nativeFont?:
     if (!clean) return;
     families.add(`family=${encodeURIComponent(clean).replace(/%20/g, "+")}${spec}`);
   };
-  add(displayFont, ":ital,wght@0,400;0,600;0,700;1,400");
+  add(displayFont, ":ital,wght@0,400;0,600;0,700;1,400;1,600");
+  add("Playfair Display", ":ital,wght@0,600;1,400;1,600");
+  add("Italianno", ":wght@400");
   add(bodyFont, ":wght@400;500;600");
   if (nativeFont) add(nativeFont, ":wght@400;600;700");
   return `https://fonts.googleapis.com/css2?${Array.from(families).join("&")}&display=swap`;
@@ -185,24 +187,65 @@ const SceneLayer: React.FC<{
 
   return (
     <AbsoluteFill style={{ opacity, backgroundColor: paletteBg, overflow: "hidden" }}>
+      {/* Plane 1: Atmospheric blurred depth backdrop */}
       <AbsoluteFill
         style={{
-          transform: `perspective(1400px) scale(${scale.toFixed(4)}) translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`,
+          transform: `scale(${(scale * 1.15).toFixed(4)})`,
+          filter: "blur(28px) brightness(0.48) saturate(1.25)",
           transformOrigin: "center center",
         }}
       >
         {scene.kind === "video" && scene.src ? (
-          <OffthreadVideo
-            src={staticFile(scene.src)}
-            muted
-            style={{ width: "100%", height: "100%", objectFit: "cover" }}
-          />
+          <OffthreadVideo src={staticFile(scene.src)} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         ) : scene.src ? (
-          <Img
-            src={staticFile(scene.src)}
-            style={{ width: "100%", height: "100%", objectFit: "cover" }}
-          />
+          <Img src={staticFile(scene.src)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         ) : null}
+      </AbsoluteFill>
+
+      {/* Plane 2: Floating Editorial Collage Art Frame */}
+      <AbsoluteFill
+        style={{
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          padding: "5% 6% 12% 6%",
+          pointerEvents: "none",
+        }}
+      >
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            height: "82%",
+            borderRadius: 24,
+            overflow: "hidden",
+            boxShadow: `0 24px 60px rgba(0,0,0,0.72), 0 0 0 1px ${hexToRgba(accent, 0.28)}, 0 0 35px ${hexToRgba(accent, 0.12)}`,
+            transform: `perspective(1200px) scale(${scale.toFixed(4)}) translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`,
+            transformOrigin: "center center",
+          }}
+        >
+          {scene.kind === "video" && scene.src ? (
+            <OffthreadVideo
+              src={staticFile(scene.src)}
+              muted
+              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+            />
+          ) : scene.src ? (
+            <Img
+              src={staticFile(scene.src)}
+              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+            />
+          ) : null}
+
+          <AbsoluteFill
+            style={{
+              background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(0,0,0,0.58) 100%), linear-gradient(180deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0.4) 100%)`,
+              pointerEvents: "none",
+            }}
+          />
+          <div style={{ position: "absolute", top: 16, left: 18, color: hexToRgba(accent, 0.7), fontSize: 13, fontFamily: "monospace", letterSpacing: "0.15em" }}>[ 0{scene.index || 1} // ART ]</div>
+          <div style={{ position: "absolute", bottom: 16, right: 18, color: "rgba(255,255,255,0.45)", fontSize: 11, fontFamily: "monospace", letterSpacing: "0.2em" }}>LYRISONGS · COLLAGE</div>
+        </div>
       </AbsoluteFill>
       {scene.kind === "image" ? <ParticleField accent={accent} frame={frame} fps={fps} count={particleCount} /> : null}
     </AbsoluteFill>
@@ -308,29 +351,38 @@ const PhraseTypography: React.FC<{
           const wEnd = Math.max(wStart + 0.08, w.end);
           const isActive = t >= wStart - 0.04 && t <= wEnd + 0.1;
           const isPast = t > wEnd + 0.1;
-          const wordFrame = Math.max(0, Math.round((t - (wStart - 0.06)) * fps));
-          const pop = t >= wStart - 0.06
-            ? spring({ frame: wordFrame, fps, config: { damping: 14, stiffness: 160, mass: 0.7 } })
+          const staggerSec = wi * 0.035;
+          const wordFrame = Math.max(0, Math.round((t - (wStart - 0.08 - staggerSec)) * fps));
+          const pop = t >= wStart - 0.08 - staggerSec
+            ? spring({ frame: wordFrame, fps, config: { damping: 14, stiffness: 170, mass: 0.65 } })
             : 0;
-          const wOpacity = isActive ? 1 : isPast ? 0.94 : 0.44;
-          const liftScale = Math.max(0.02, Math.min(0.16, (activeWordScale || 1.08) - 1));
-          const wScale = isActive ? 1 + liftScale * Math.min(1, pop) + beatPulse * 0.02 : 1;
-          const wY = isActive ? -3 * Math.min(1, pop) : isPast ? 0 : 6;
+          const wOpacity = isActive ? 1 : isPast ? 0.94 : interpolate(pop, [0, 1], [0.15, 0.44]);
+          const liftScale = Math.max(0.04, Math.min(0.2, (activeWordScale || 1.1) - 1));
+          const wScale = isActive ? 1 + liftScale * Math.min(1, pop) + beatPulse * 0.025 : 1;
+          const wY = isActive ? -4 * Math.min(1, pop) : isPast ? 0 : interpolate(pop, [0, 1], [10, 0]);
           const color = isActive ? accentColor : textColor;
           const shadow = isActive
-            ? `0 4px 26px ${hexToRgba(accentColor, 0.55)}, 0 3px 12px rgba(0,0,0,0.72)`
+            ? `0 4px 28px ${hexToRgba(accentColor, 0.65)}, 0 3px 14px rgba(0,0,0,0.85)`
             : "0 3px 16px rgba(0,0,0,0.72)";
+
+          const isScriptAccent = wi % 3 === 1;
+          const isSerifAccent = wi % 3 === 2;
+          const wordFont = isScriptAccent ? `"Italianno", ${displayFontFamily}` : isSerifAccent ? `"Playfair Display", ${displayFontFamily}` : displayFontFamily;
+          const wordSize = isScriptAccent ? Math.round(fontSize * 1.28) : isSerifAccent ? Math.round(fontSize * 1.06) : fontSize;
+          const wordWeight = isScriptAccent ? 400 : isSerifAccent ? 600 : 700;
+          const wordStyle = isScriptAccent ? "italic" : isSerifAccent ? "italic" : "normal";
 
           return (
             <span
               key={`${phrase.index}-${wi}-${w.word}`}
               style={{
                 display: "inline-block",
-                fontFamily: displayFontFamily,
-                fontSize,
-                fontWeight: 600,
-                lineHeight: 1.24,
-                letterSpacing: "-0.01em",
+                fontFamily: wordFont,
+                fontSize: wordSize,
+                fontStyle: wordStyle as any,
+                fontWeight: wordWeight,
+                lineHeight: 1.2,
+                letterSpacing: isScriptAccent ? "0.02em" : "-0.01em",
                 color,
                 opacity: wOpacity,
                 transform: `translate3d(0, ${wY.toFixed(1)}px, 0) scale(${wScale.toFixed(4)})`,
@@ -513,14 +565,14 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.cubic),
   });
-  // Fade out persistent watermark/credit before the final white fade-out card so it never bleeds through.
+  // Fade out persistent watermark/credit cleanly BEFORE the final white fade-out card.
   const watermarkOpacity = interpolate(
     t,
-    [Math.max(0, outroStart - 0.25), outroStart + 0.05],
+    [Math.max(0, outroStart - 0.75), Math.max(0, outroStart - 0.22)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const hidePersistentChrome = outroOpacity > 0.02 || watermarkOpacity <= 0.01;
+  const hidePersistentChrome = t >= outroStart - 0.22 || outroOpacity > 0.001 || watermarkOpacity <= 0.01;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;
@@ -821,6 +873,26 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
               }}
             >
               {props.songTitle} · {props.artist}
+            </div>
+          ) : null}
+
+          {!hidePersistentChrome ? (
+            <div
+              style={{
+                position: "absolute",
+                bottom: 64,
+                left: 0,
+                right: 0,
+                textAlign: "center",
+                fontFamily: bodyFontFamily,
+                fontSize: 22,
+                color: hexToRgba(palette.text, 0.75),
+                letterSpacing: "0.08em",
+                textShadow: "0 2px 10px rgba(0,0,0,0.8)",
+                opacity: watermarkOpacity,
+              }}
+            >
+              @{props.brandHandle}
             </div>
           ) : null}
 

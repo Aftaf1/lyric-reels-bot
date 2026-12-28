@@ -435,6 +435,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T21:48:38.567073+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Ilu Ilu",
+      "artist": "Anuv Jain",
+      "song_key": "ilu ilu::anuv jain",
+      "language": "Hindi",
+      "archetype_id": "tactile_storybook_surrealism",
+      "original_concept": "An antique pocket watch floating inside a jar of pressed autumn leaves slowly cracks open, releasing swirling gold dust and dried marigold petals that dissolve into a quiet, starry night sky.",
+      "palette_primary": "#F4D58D",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 12.0,
+      "hook_duration_sec": 10.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.6,
+      "vision_score": 0.3,
+      "style_parity_score": 0.3,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

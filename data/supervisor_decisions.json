@@ -5,7 +5,7 @@
     "max_vision_retries": 2
   },
   "last_bottleneck_category": "vision_editorial_collage_layering",
-  "consecutive_bottleneck_count": 4,
+  "consecutive_bottleneck_count": 5,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -1308,7 +1308,62 @@
         "Parameter tuning is currently held in cooldown (1 run since last edit; 3 required), preventing premature playbook weight churn.",
         "Renderer requires high-fidelity layered assets or manual component structural work to clear the 9.3 target threshold."
       ]
+    },
+    {
+      "timestamp": "2026-12-28T21:48:38.563445+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.8-flash",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.6)",
+        "renderer": "degraded (procedural art)",
+        "vision_critic": "below_gate (0.3, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 1.8,
+        "curr_vision_score": 0.3,
+        "vision_delta": -1.5,
+        "avg_recent_vision_score": 6.21,
+        "avg_recent_plan_score": 8.65,
+        "curr_plan_score": 8.6,
+        "trend_direction": "regressing",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_editorial_collage_layering",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 5,
+      "runs_since_last_edit": 2,
+      "cooldown_active": true,
+      "reasoning": "The Remotion renderer continues outputting flat gradient backgrounds with centered text rather than multi-plane collage assets, triggering severe vision critic penalties. Parameter adjustments are suppressed because cooldown is active (2 of 3 required runs elapsed since last edit).",
+      "recommended_human_action": "Improve editorial_collage_layering via assets/clips or review comparison_sheet.jpg.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_cooldown",
+      "validation_note": "cooldown active (2/3 runs since last edit)",
+      "vision_score_at_decision": 0.3,
+      "hard_failures_at_decision": 7,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Run Mode: Bootcamp round 14 blocked at Vision Gate (0.3/10, blind parity failed).",
+        "Bottleneck: vision_critic flagged flat B-roll, static subtitle layout, and instrumental lyric hallucination.",
+        "Self-Coding: 3 iterative patch attempts yielded marginal gain from 0.0 to 0.3 but failed parity checks.",
+        "Policy Cooldown: Cooldown active (2/3 runs elapsed); no parameter adjustments applied this cycle.",
+        "Next Steps: Hold hyperparameters steady, monitor code repair on multi-plane layering and lyric alignment."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T21:07:18.052762+00:00"
+  "last_run_utc": "2026-12-28T21:48:38.563445+00:00"
 }

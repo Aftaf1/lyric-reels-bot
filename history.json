@@ -189,6 +189,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T14:00:20.741030+00:00",
+      "run_mode": "daily",
+      "song_title": "Pehle Bhi Main",
+      "artist": "Vishal Mishra, Raj Shekhar",
+      "song_key": "pehle bhi main::vishal mishra raj shekhar",
+      "language": "Hindi",
+      "archetype_id": "tactile_storybook_surrealism",
+      "original_concept": "A restless night train cutting through misty mountain passes, where condensation on the windowpane slowly blurs city lights into golden smears before fading into the absolute stillness of a shared embrace.",
+      "palette_primary": "#F4D06F",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.6,
+      "vision_score": 9.2,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": false,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

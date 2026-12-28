@@ -174,7 +174,7 @@ jobs:
           RUN_MODE="${{ steps.gate.outputs.run_mode }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json data/pipeline_state.json data/watchlist.json
+          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json data/pipeline_state.json data/watchlist.json data/supervisor_decisions.json
 
           if [ "$RUN_MODE" = "bootcamp" ] && [ -f output/self_improve.json ]; then
             FILES=$(python -c "import json; d=json.load(open('output/self_improve.json', encoding='utf-8')); fs=(['data/render_config.json'] if d.get('config_changed') else []) + (list(d.get('code_files_changed') or []) if d.get('improved') else []); print('\n'.join(dict.fromkeys(fs)))")

@@ -145,6 +145,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T12:30:36.629768+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Sajni",
+      "artist": "Ram Sampath, Arijit Singh",
+      "song_key": "sajni::ram sampath arijit singh",
+      "language": "Hindi",
+      "archetype_id": "stark_bw_noir",
+      "original_concept": "A stark visual meditation on absence where dust motes drift through a cold, empty apartment beam of light, slowly revealing the lingering weight of an unreturned shadow against decaying lime-washed walls.",
+      "palette_primary": "#E8E6E1",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.6,
+      "vision_score": 9.2,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

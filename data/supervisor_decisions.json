@@ -4,7 +4,64 @@
     "max_critic_retries": 2,
     "max_vision_retries": 2
   },
-  "last_bottleneck_category": null,
-  "consecutive_bottleneck_count": 0,
-  "decisions": []
+  "last_bottleneck_category": "reference_sync_missing",
+  "consecutive_bottleneck_count": 1,
+  "decisions": [
+    {
+      "timestamp": "2026-12-28T12:30:36.628495+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "blocked (0 refs baseline)",
+        "planner": "ok (8.6)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "blocked (9.2, 0 refs)"
+      },
+      "score_trends": {
+        "recent_count": 7,
+        "prev_vision_score": 9.2,
+        "curr_vision_score": 9.2,
+        "vision_delta": 0.0,
+        "avg_recent_vision_score": 9.42,
+        "avg_recent_plan_score": 8.73,
+        "curr_plan_score": 8.6,
+        "trend_direction": "flat",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "FINALIZED — Reference Parity Reached (Upload Error)",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "reference_synthesizer",
+      "bottleneck_category": "reference_sync_missing",
+      "bottleneck_severity": "critical",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": null,
+      "cooldown_active": false,
+      "reasoning": "The pipeline achieves high visual scores (9.2) but remains blocked from finalization due to zero synthesized reference videos. Parameter tweaks are withheld as `consecutive_bottleneck_count` is 1, adhering strictly to the >= 2 rule.",
+      "recommended_human_action": "Add >=1 real .mp4 to assets/references/ or configure REF_DRIVE_FOLDER_URL.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "hard guards locked",
+      "vision_score_at_decision": 9.2,
+      "hard_failures_at_decision": 1,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Run mode is active in bootcamp with high planning (8.6) and vision (9.2) scores.",
+        "Critical bottleneck persists in reference_synthesizer with 0 reference videos synthesized.",
+        "Consecutive bottleneck count is 1, meaning parameter tweak cooldown prevents any configuration edits.",
+        "Vision critic explicitly flags missing real reference videos as the sole blocker for finalization.",
+        "Human intervention required to supply reference .mp4 assets to enable publishing clearance."
+      ]
+    }
+  ],
+  "last_run_utc": "2026-12-28T12:30:36.628495+00:00"
 }

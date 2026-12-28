@@ -1,0 +1,157 @@
+name: Refresh Instagram Access Token
+
+on:
+  schedule:
+    - cron: '0 4 1 * *'   # 1st of every month at 04:00 UTC (well inside 60-day expiry window)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh-ig-token:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Refresh IG_ACCESS_TOKEN via Instagram Graph API
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from urllib import error as urllib_error
+          from urllib import parse as urllib_parse
+          from urllib import request as urllib_request
+
+          sys.path.insert(0, os.getcwd())
+          from utils.alerts import send_alert
+
+          summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+
+          def write_summary(text: str) -> None:
+              if summary_path:
+                  with Path(summary_path).open("a", encoding="utf-8", newline="\n") as fh:
+                      fh.write(text + "\n")
+
+          token = os.getenv("IG_ACCESS_TOKEN", "").strip()
+          gh_pat = os.getenv("GH_PAT", "").strip()
+
+          if not token:
+              msg = "IG_ACCESS_TOKEN secret is empty or unset — cannot refresh Instagram token."
+              print(f"[refresh_ig_token] ERROR: {msg}")
+              write_summary(f"## Instagram Token Refresh — FAILED\n\n- {msg}\n- Please set `IG_ACCESS_TOKEN` in repository secrets.")
+              send_alert("IG_ACCESS_TOKEN missing", msg, level="critical")
+              sys.exit(1)
+
+          query = urllib_parse.urlencode({
+              "grant_type": "ig_refresh_token",
+              "access_token": token,
+          })
+          url = f"https://graph.instagram.com/refresh_access_token?{query}"
+          req = urllib_request.Request(url, method="GET")
+
+          try:
+              with urllib_request.urlopen(req, timeout=30) as resp:
+                  body = resp.read().decode("utf-8", errors="replace")
+                  data = json.loads(body)
+          except urllib_error.HTTPError as exc:
+              err_body = ""
+              try:
+                  raw = exc.read().decode("utf-8", errors="replace")
+                  err_json = json.loads(raw)
+                  err_obj = err_json.get("error") if isinstance(err_json, dict) else {}
+                  err_body = str((err_obj or {}).get("message") or f"HTTP {exc.code}")
+              except Exception:
+                  err_body = f"HTTP {exc.code}"
+              err_body = err_body.replace(token, "[REDACTED]")
+              msg = f"Instagram token refresh failed ({err_body}). Token may be expired or revoked."
+              print(f"[refresh_ig_token] ERROR: {msg}")
+              write_summary(
+                  "## Instagram Token Refresh — FAILED\n\n"
+                  f"- Error: `{err_body}`\n"
+                  "- Action required: generate a fresh long-lived token and update the `IG_ACCESS_TOKEN` secret."
+              )
+              send_alert("IG_ACCESS_TOKEN refresh failed", msg, level="critical")
+              sys.exit(1)
+          except Exception as exc:
+              msg = f"Instagram token refresh request failed ({type(exc).__name__})."
+              print(f"[refresh_ig_token] ERROR: {msg}")
+              write_summary(f"## Instagram Token Refresh — FAILED\n\n- {msg}")
+              send_alert("IG_ACCESS_TOKEN refresh error", msg, level="critical")
+              sys.exit(1)
+
+          new_token = str(data.get("access_token") or "").strip()
+          expires_in = int(data.get("expires_in") or 0)
+          expires_days = round(expires_in / 86400, 1) if expires_in else 0.0
+
+          if not new_token:
+              msg = "Instagram API responded without an access_token field."
+              print(f"[refresh_ig_token] ERROR: {msg}")
+              write_summary(f"## Instagram Token Refresh — FAILED\n\n- {msg}")
+              send_alert("IG_ACCESS_TOKEN refresh empty", msg, level="critical")
+              sys.exit(1)
+
+          # Immediately register the refreshed token for log masking without printing it in prose.
+          print(f"::add-mask::{new_token}")
+
+          if gh_pat:
+              env = dict(os.environ)
+              env["GH_TOKEN"] = gh_pat
+              res = subprocess.run(
+                  ["gh", "secret", "set", "IG_ACCESS_TOKEN"],
+                  input=new_token,
+                  text=True,
+                  capture_output=True,
+                  env=env,
+                  timeout=30,
+              )
+              if res.returncode != 0:
+                  stderr_safe = (res.stderr or "gh secret set failed").replace(new_token, "[REDACTED]").replace(gh_pat, "[REDACTED]").strip()[:240]
+                  msg = f"Token refreshed (~{expires_days} days), but updating IG_ACCESS_TOKEN secret failed: {stderr_safe}"
+                  print(f"[refresh_ig_token] ERROR: {msg}")
+                  write_summary(
+                      "## Instagram Token Refresh — Secret Update Failed\n\n"
+                      f"- Refresh succeeded (valid ~{expires_days} days), but `gh secret set IG_ACCESS_TOKEN` failed.\n"
+                      f"- Error: `{stderr_safe}`\n"
+                      "- Verify `GH_PAT` has `Secrets: Read and write` permission on this repository."
+                  )
+                  send_alert("IG_ACCESS_TOKEN secret update failed", msg, level="error")
+                  sys.exit(1)
+              print(f"[refresh_ig_token] SUCCESS: IG_ACCESS_TOKEN secret updated (expires in ~{expires_days} days).")
+              write_summary(
+                  "## Instagram Token Refresh — Updated\n\n"
+                  f"- `IG_ACCESS_TOKEN` refreshed and saved via `GH_PAT`.\n"
+                  f"- Next expiry: in **~{expires_days} days** (monthly cron runs on the 1st at 04:00 UTC)."
+              )
+          else:
+              msg = (
+                  f"Refresh API succeeded (valid ~{expires_days} days), but `GH_PAT` secret is not set — "
+                  "cannot auto-update `IG_ACCESS_TOKEN`. Add a `GH_PAT` secret with repository Secrets read/write "
+                  "permission or rotate `IG_ACCESS_TOKEN` manually before it expires."
+              )
+              print(f"[refresh_ig_token] WARNING: {msg}")
+              write_summary(
+                  "## Instagram Token Refresh — Manual Reminder\n\n"
+                  f"- {msg}\n"
+                  f"- Token value was **not** printed to logs.\n"
+                  f"- Estimated expiry window: **~{expires_days} days**."
+              )
+              send_alert("IG_ACCESS_TOKEN manual rotation reminder", msg, level="warning")
+          PY

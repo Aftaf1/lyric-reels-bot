@@ -19,6 +19,12 @@ from typing import Any, Optional
 import numpy as np
 
 from agents.utils import clamp, gemini_generate_json, load_json, normalize_key, temporary_cookie_file
+from utils.posted_history import (
+    DEFAULT_POSTED_HISTORY_PATH,
+    is_already_posted,
+    load_posted_history,
+    posted_avoid_keys,
+)
 
 CURATED_TRENDING_POOL = [
     {
@@ -125,25 +131,30 @@ def _pick_candidates(
     artist_override: str = "",
     song_query_override: str = "",
     song_url_override: str = "",
+    posted_history_data: Optional[dict[str, Any]] = None,
 ) -> list[dict]:
+    posted_data = posted_history_data or {"version": 1, "posted": []}
     if song_url_override or song_query_override or title_override:
         title = title_override or song_query_override or "Selected Track"
         artist = artist_override or "Unknown Artist"
-        return [
-            {
-                "title": title,
-                "artist": artist,
-                "language": os.getenv("SONG_LANGUAGE", "Auto").strip() or "Auto",
-                "region": "Custom",
-                "mood_hint": os.getenv("THEME", "emotional viral lyric hook").strip(),
-                "energy_level": os.getenv("ENERGY_LEVEL", "mid").strip() or "mid",
-                "search_query": song_query_override or f"{title} {artist} official audio",
-                "direct_url": song_url_override,
-                "hook_lyrics_hint": os.getenv("LYRICS_TEXT", "").strip(),
-            }
-        ]
+        cand = {
+            "title": title,
+            "artist": artist,
+            "language": os.getenv("SONG_LANGUAGE", "Auto").strip() or "Auto",
+            "region": "Custom",
+            "mood_hint": os.getenv("THEME", "emotional viral lyric hook").strip(),
+            "energy_level": os.getenv("ENERGY_LEVEL", "mid").strip() or "mid",
+            "search_query": song_query_override or f"{title} {artist} official audio",
+            "direct_url": song_url_override,
+            "hook_lyrics_hint": os.getenv("LYRICS_TEXT", "").strip(),
+        }
+        dup, reason = is_already_posted(cand, posted_data)
+        if dup:
+            print(f"[trend_scout] Override track '{title}' by {artist} already in posted_history ({reason}); picking next fresh track instead.")
+        else:
+            return [cand]
 
-    avoid_list = sorted(used_keys)[-40:]
+    avoid_list = sorted(set(used_keys) | set(posted_avoid_keys(posted_data)))[-40:]
     if gemini_api_key:
         prompt = (
             "You are a music trend scout for @lyrisongs, a viral Instagram lyric Reels account.\n"
@@ -178,6 +189,10 @@ def _pick_candidates(
                     key = _song_key(str(c.get("title", "")), str(c.get("artist", "")))
                     if key in used_keys:
                         continue
+                    dup, dup_reason = is_already_posted(c, posted_data)
+                    if dup:
+                        print(f"[trend_scout] Skipping already-posted candidate '{c.get('title')}' ({dup_reason}).")
+                        continue
                     c.setdefault("search_query", f"{c['title']} {c.get('artist', '')} official audio")
                     filtered.append(c)
                 if filtered:
@@ -187,11 +202,17 @@ def _pick_candidates(
                 print(f"[trend_scout] Gemini candidate discovery failed (search={enable_search}): {exc}")
 
     # Deterministic fallback selection pool (audio itself MUST still download from YouTube!)
-    fresh_pool = [c for c in CURATED_TRENDING_POOL if _song_key(c["title"], c["artist"]) not in used_keys]
+    fresh_pool = [
+        c
+        for c in CURATED_TRENDING_POOL
+        if _song_key(c["title"], c["artist"]) not in used_keys and not is_already_posted(c, posted_data)[0]
+    ]
     if not fresh_pool:
-        fresh_pool = list(CURATED_TRENDING_POOL)
+        fresh_pool = [c for c in CURATED_TRENDING_POOL if not is_already_posted(c, posted_data)[0]]
+    if not fresh_pool:
+        raise RuntimeError("All curated candidate tracks are already present in data/posted_history.json.")
     print("[trend_scout] Using curated trending candidate list (will download real audio via yt-dlp).")
-    return fresh_pool[:3]
+    return fresh_pool[:5]
 
 
 def _build_ejs_opts(yt_dlp: Any) -> dict[str, Any]:
@@ -501,10 +522,12 @@ def run(
     tmp_dir: Path = Path("output/.tmp"),
     gemini_api_key: str = "",
     yt_cookies: str = "",
+    posted_history_path: Path = DEFAULT_POSTED_HISTORY_PATH,
 ) -> dict:
     """Pick a fresh trending track, download via yt-dlp + YT_COOKIES, and extract 15–18s hook WAV."""
     tmp_dir.mkdir(parents=True, exist_ok=True)
     history = load_json(history_path, default={"version": 1, "reels": []})
+    posted_history_data = load_posted_history(posted_history_path)
     used_keys = _used_song_keys(history)
 
     hook_duration = clamp(float(os.getenv("HOOK_DURATION_SEC", "17") or 17), 15.0, 18.0)
@@ -518,12 +541,33 @@ def run(
         artist_override=os.getenv("SONG_ARTIST", "").strip(),
         song_query_override=os.getenv("SONG_QUERY", "").strip(),
         song_url_override=os.getenv("SONG_URL", "").strip(),
+        posted_history_data=posted_history_data,
     )
 
     errors: list[str] = []
     for idx, candidate in enumerate(candidates):
+        dup, dup_reason = is_already_posted(candidate, posted_history_data)
+        if dup:
+            print(f"[trend_scout] Skipping duplicate candidate '{candidate.get('title')}' ({dup_reason}).")
+            errors.append(f"{candidate.get('title')}: duplicate ({dup_reason})")
+            continue
         try:
             dl_meta = _download_track(candidate, yt_cookies=yt_cookies, tmp_dir=tmp_dir, idx=idx)
+            resolved_check = {
+                "title": str(candidate.get("title") or dl_meta["video_title"]).strip(),
+                "artist": str(candidate.get("artist") or "Unknown Artist").strip(),
+                "youtube_url": dl_meta["youtube_url"],
+                "youtube_id": dl_meta["youtube_id"],
+            }
+            dup_dl, dup_dl_reason = is_already_posted(resolved_check, posted_history_data)
+            if dup_dl:
+                dl_meta["full_audio_path"].unlink(missing_ok=True)
+                print(
+                    f"[trend_scout] Downloaded track '{resolved_check['title']}' matched posted_history "
+                    f"({dup_dl_reason}); skipping to next candidate."
+                )
+                errors.append(f"{resolved_check['title']}: duplicate after resolve ({dup_dl_reason})")
+                continue
             approx_raw = candidate.get("approx_hook_start_sec")
             approx_start = float(approx_raw) if approx_raw is not None else None
             hook_start = (

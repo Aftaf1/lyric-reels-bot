@@ -37,6 +37,34 @@ from agents.utils import (
     save_json,
     temporary_cookie_file,
 )
+from utils.alerts import send_alert
+
+_RATE_LIMIT_MARKERS = ("429", "too many requests", "rate limit", "rate_limit", "please wait a few minutes")
+_LOGIN_BLOCK_MARKERS = (
+    "login required",
+    "login_required",
+    "sign in",
+    "not logged in",
+    "checkpoint",
+    "challenge_required",
+    "instagram sent an empty media response",
+    "cookies are no longer valid",
+    "unauthorized",
+)
+
+
+def _classify_ig_block(text: str, status_code: Optional[int] = None) -> str:
+    """Return 'rate_limit', 'login_block', or '' for Instagram scraping/download errors."""
+    if status_code == 429:
+        return "rate_limit"
+    if status_code in {401, 403}:
+        return "login_block"
+    low = str(text or "").lower()
+    if any(m in low for m in _RATE_LIMIT_MARKERS):
+        return "rate_limit"
+    if any(m in low for m in _LOGIN_BLOCK_MARKERS):
+        return "login_block"
+    return ""
 
 DEFAULT_WATCHLIST: dict[str, Any] = {
     "niche_queries": [
@@ -111,6 +139,7 @@ def _discover_via_apify(
     handles: list[str],
     queries: list[str],
     limit: int = 12,
+    block_events: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     headers = {"Authorization": f"Bearer {apify_token}", "Content-Type": "application/json"}
@@ -121,6 +150,9 @@ def _discover_via_apify(
             url = "https://api.apify.com/v2/acts/apify~instagram-reel-scraper/run-sync-get-dataset-items"
             payload = {"username": clean_handles[:5], "resultsLimit": max(6, limit)}
             resp = requests.post(url, headers=headers, json=payload, timeout=90)
+            block_kind = _classify_ig_block(resp.text[:300] if resp.status_code >= 400 else "", status_code=resp.status_code)
+            if block_kind and block_events is not None:
+                block_events.append({"source": "apify:reel_scraper", "kind": block_kind, "status": resp.status_code})
             if resp.status_code < 400:
                 items = resp.json() if isinstance(resp.json(), list) else []
                 for it in items:
@@ -151,6 +183,9 @@ def _discover_via_apify(
             url = "https://api.apify.com/v2/acts/apify~instagram-hashtag-scraper/run-sync-get-dataset-items"
             payload = {"hashtags": hashtags, "resultsType": "reels", "resultsLimit": max(6, limit)}
             resp = requests.post(url, headers=headers, json=payload, timeout=90)
+            block_kind = _classify_ig_block(resp.text[:300] if resp.status_code >= 400 else "", status_code=resp.status_code)
+            if block_kind and block_events is not None:
+                block_events.append({"source": "apify:hashtag_scraper", "kind": block_kind, "status": resp.status_code})
             if resp.status_code < 400:
                 items = resp.json() if isinstance(resp.json(), list) else []
                 for it in items:
@@ -177,6 +212,7 @@ def _discover_via_scrapfly(
     scrapfly_key: str,
     handles: list[str],
     queries: list[str],
+    block_events: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     targets: list[tuple[str, str]] = []
@@ -196,8 +232,15 @@ def _discover_via_scrapfly(
                 timeout=45,
             )
             if resp.status_code >= 400:
+                block_kind = _classify_ig_block(resp.text[:300], status_code=resp.status_code)
+                if block_kind and block_events is not None:
+                    block_events.append({"source": src, "kind": block_kind, "status": resp.status_code})
                 continue
             body = str((resp.json().get("result") or {}).get("content") or "")
+            if "instagram.com" in target_url:
+                block_kind = _classify_ig_block(body[:2000])
+                if block_kind and block_events is not None and not REEL_URL_RE.search(body):
+                    block_events.append({"source": src, "kind": block_kind, "status": resp.status_code})
             for match in REEL_URL_RE.finditer(body):
                 norm = f"https://www.instagram.com/reel/{match.group(1)}/"
                 candidates.append(
@@ -287,7 +330,12 @@ def _dedupe_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]
     return ranked
 
 
-def _download_reel(url: str, out_dir: Path, yt_cookies: str = "") -> Optional[Path]:
+def _download_reel(
+    url: str,
+    out_dir: Path,
+    yt_cookies: str = "",
+    block_events: Optional[list[dict[str, Any]]] = None,
+) -> Optional[Path]:
     """Download a public Instagram Reel to out_dir via yt-dlp; return None gracefully on blocks/failures."""
     yt_dlp_bin = shutil.which("yt-dlp")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -313,6 +361,10 @@ def _download_reel(url: str, out_dir: Path, yt_cookies: str = "") -> Optional[Pa
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     ydl.download([url])
         except Exception as exc:  # noqa: BLE001
+            err_txt = str(exc)
+            block_kind = _classify_ig_block(err_txt)
+            if block_kind and block_events is not None:
+                block_events.append({"source": "yt_dlp:module", "url": url, "kind": block_kind, "detail": err_txt[:180]})
             print(f"[viral_scout] yt-dlp module download failed for {url}: {exc}")
             return None
     else:
@@ -334,9 +386,17 @@ def _download_reel(url: str, out_dir: Path, yt_cookies: str = "") -> Optional[Pa
             try:
                 res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=75)
                 if res.returncode != 0:
-                    print(f"[viral_scout] yt-dlp CLI failed for {url}: {(res.stderr or res.stdout)[-240:]}")
+                    err_tail = (res.stderr or res.stdout)[-300:]
+                    block_kind = _classify_ig_block(err_tail)
+                    if block_kind and block_events is not None:
+                        block_events.append({"source": "yt_dlp:cli", "url": url, "kind": block_kind, "detail": err_tail[:180]})
+                    print(f"[viral_scout] yt-dlp CLI failed for {url}: {err_tail[-240:]}")
                     return None
             except Exception as exc:  # noqa: BLE001
+                err_txt = str(exc)
+                block_kind = _classify_ig_block(err_txt)
+                if block_kind and block_events is not None:
+                    block_events.append({"source": "yt_dlp:cli", "url": url, "kind": block_kind, "detail": err_txt[:180]})
                 print(f"[viral_scout] yt-dlp CLI error for {url}: {exc}")
                 return None
 
@@ -564,12 +624,13 @@ def run(
 
     raw_candidates: list[dict[str, Any]] = []
     discovery_sources: list[str] = []
+    block_events: list[dict[str, Any]] = []
     if apify_tok:
         discovery_sources.append("apify")
-        raw_candidates.extend(_discover_via_apify(apify_tok, handles, queries, limit=max_clips * 4))
+        raw_candidates.extend(_discover_via_apify(apify_tok, handles, queries, limit=max_clips * 4, block_events=block_events))
     if scrapfly_tok and len(raw_candidates) < max_clips * 2:
         discovery_sources.append("scrapfly")
-        raw_candidates.extend(_discover_via_scrapfly(scrapfly_tok, handles, queries))
+        raw_candidates.extend(_discover_via_scrapfly(scrapfly_tok, handles, queries, block_events=block_events))
     if not raw_candidates:
         discovery_sources.append("web_search_fallback")
         raw_candidates.extend(_discover_via_web_search(queries, gemini_api_key=gemini_api_key))
@@ -582,6 +643,9 @@ def run(
         "filtered_engagement": 0,
         "downloaded": 0,
         "download_failed": 0,
+        "rate_limited": False,
+        "login_blocked": False,
+        "block_events": block_events,
         "accepted": [],
         "discarded": [],
         "playbook_updated": False,
@@ -591,6 +655,15 @@ def run(
     }
 
     if not ranked:
+        summary["rate_limited"] = any(e.get("kind") == "rate_limit" for e in block_events)
+        summary["login_blocked"] = any(e.get("kind") == "login_block" for e in block_events)
+        if summary["rate_limited"] or summary["login_blocked"]:
+            send_alert(
+                "Instagram block detected in viral_scout",
+                f"Discovery hit IG blocks (rate_limited={summary['rate_limited']}, login_blocked={summary['login_blocked']}).",
+                level="warning",
+                context=f"events={len(block_events)}, source={summary['discovery_source']}",
+            )
         print("[viral_scout] No new candidate Instagram Reel URLs discovered.")
         return summary
 
@@ -623,11 +696,13 @@ def run(
             seen_dirty = True
             continue
 
-        clip_path = _download_reel(url, scout_dir / safe_slug(url[-18:]), yt_cookies=yt_cookies)
+        clip_path = _download_reel(url, scout_dir / safe_slug(url[-18:]), yt_cookies=yt_cookies, block_events=block_events)
         if clip_path is None:
             summary["download_failed"] += 1
+            last_block = block_events[-1]["kind"] if block_events and block_events[-1].get("url") == url else ""
+            reason = f"blocked ({last_block})" if last_block else "yt-dlp unavailable or blocked"
             summary["candidates_log"].append(
-                {"url": url, "likes": cand.get("likes"), "views": cand.get("views"), "style_score": None, "status": "DOWNLOAD_FAILED", "reason": "yt-dlp unavailable or blocked"}
+                {"url": url, "likes": cand.get("likes"), "views": cand.get("views"), "style_score": None, "status": "DOWNLOAD_FAILED", "reason": reason}
             )
             continue
 
@@ -729,9 +804,19 @@ def run(
         master_playbook["synthesized_at_utc"] = datetime.now(timezone.utc).isoformat()
         save_json(master_playbook_path, master_playbook)
 
+    summary["rate_limited"] = any(e.get("kind") == "rate_limit" for e in block_events)
+    summary["login_blocked"] = any(e.get("kind") == "login_block" for e in block_events)
+    if summary["rate_limited"] or summary["login_blocked"]:
+        send_alert(
+            "Instagram block detected in viral_scout",
+            f"viral_scout hit Instagram blocks (rate_limited={summary['rate_limited']}, login_blocked={summary['login_blocked']}).",
+            level="warning",
+            context=f"events={len(block_events)}, downloaded={summary['downloaded']}, failed={summary['download_failed']}",
+        )
+
     print(
         f"[viral_scout] Done | source={summary['discovery_source']} discovered={summary['discovered_count']} "
         f"downloaded={summary['downloaded']} accepted={len(summary['accepted'])} "
-        f"discarded={len(summary['discarded'])} code_edits={len(summary['code_files_changed'])}"
+        f"discarded={len(summary['discarded'])} blocks={len(block_events)} code_edits={len(summary['code_files_changed'])}"
     )
     return summary

@@ -44,11 +44,26 @@ from agents import (
     viral_scout,
 )
 from agents.utils import env_bool, load_json, save_json, write_utf8_text
+from utils.alerts import send_alert
+from utils.loop_guard import check_bootcamp_guard, record_bootcamp_outcome
+from utils.posted_history import (
+    DEFAULT_POSTED_HISTORY_PATH,
+    is_already_posted,
+    load_posted_history,
+    record_posted_track,
+)
 
 MAX_CRITIC_RETRIES = 2
 MAX_VISION_RETRIES = 2
 VISION_TARGET_SCORE = 9.3
 PIPELINE_STATE_PATH = Path("data/pipeline_state.json")
+POSTED_HISTORY_PATH = DEFAULT_POSTED_HISTORY_PATH
+
+
+def _is_ig_token_error(exc: Exception) -> bool:
+    msg = str(exc or "").lower()
+    markers = ("oauthexception", "invalid oauth", "session has expired", "error validating access token", "190", "401", "expired")
+    return any(m in msg for m in markers)
 
 
 def upload_to_instagram_reel(
@@ -281,13 +296,15 @@ def main() -> int:
         PIPELINE_STATE_PATH,
         default={"finalized": False, "best_score": 0.0, "bootcamp_rounds": 0},
     ) or {"finalized": False, "best_score": 0.0, "bootcamp_rounds": 0}
-    if run_mode == "bootcamp" and pipeline_state.get("finalized") is True:
-        print("[main] data/pipeline_state.json already finalized=true — exiting bootcamp run immediately.")
-        summary_file = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
-        if summary_file:
-            with Path(summary_file).open("a", encoding="utf-8", newline="\n") as fh:
-                fh.write("## @lyrisongs Bootcamp — Skipped\n\n`data/pipeline_state.json` already has `finalized: true`.\n")
-        return 0
+    if run_mode == "bootcamp":
+        should_skip, skip_reason = check_bootcamp_guard(pipeline_state)
+        if should_skip:
+            print(f"[main] Skipping bootcamp run: {skip_reason}")
+            summary_file = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+            if summary_file:
+                with Path(summary_file).open("a", encoding="utf-8", newline="\n") as fh:
+                    fh.write(f"## @lyrisongs Bootcamp — Skipped\n\nReason: {skip_reason}.\n")
+            return 0
 
     cf_account_id = os.getenv("CF_ACCOUNT_ID", "").strip()
     cf_api_token = os.getenv("CF_API_TOKEN", "").strip()
@@ -404,6 +421,7 @@ def main() -> int:
             tmp_dir=tmp_dir,
             gemini_api_key=gemini_api_key,
             yt_cookies=yt_cookies,
+            posted_history_path=POSTED_HISTORY_PATH,
         )
 
         # 3–6. Creative loop with Pre-Render Critic gatekeeper
@@ -737,11 +755,38 @@ def main() -> int:
             pipeline_state["bootcamp_rounds"] = 0
         if "finalized" not in pipeline_state:
             pipeline_state["finalized"] = False
+        guard_events = record_bootcamp_outcome(
+            pipeline_state,
+            run_mode=run_mode,
+            succeeded=True,
+            ref_count=ref_videos_synthesized,
+            scout_ran=bool(run_mode == "daily" and scout_summary),
+            downloaded_count=int(scout_summary.get("downloaded") or 0) if scout_summary else None,
+        )
         save_json(PIPELINE_STATE_PATH, pipeline_state)
+        if guard_events.get("zero_ref_alert"):
+            send_alert(
+                "Zero reference videos synced (3+ bootcamp runs)",
+                (
+                    f"reference_videos_synthesized == 0 for "
+                    f"{guard_events['consecutive_zero_ref_runs']} consecutive bootcamp runs."
+                ),
+                level="error",
+                context=f"paused_until={pipeline_state.get('bootcamp_paused_until_utc', '')}",
+            )
+        elif guard_events.get("pause_triggered"):
+            send_alert(
+                "Bootcamp loop paused by backoff guard",
+                f"Loop guard paused bootcamp runs: {guard_events['pause_reason']}.",
+                level="warning",
+                context=f"paused_until={pipeline_state.get('bootcamp_paused_until_utc', '')}",
+            )
         print(
             f"[main] Updated {PIPELINE_STATE_PATH}: finalized={pipeline_state['finalized']} "
             f"best_score={pipeline_state['best_score']} refs={ref_videos_synthesized} "
-            f"bootcamp_rounds={pipeline_state['bootcamp_rounds']}"
+            f"bootcamp_rounds={pipeline_state['bootcamp_rounds']} "
+            f"zero_ref_streak={guard_events['consecutive_zero_ref_runs']} "
+            f"zero_dl_streak={guard_events['consecutive_zero_download_runs']}"
         )
 
         config_diff = {k: v for k, v in winning_render_config.items() if initial_render_config.get(k) != v}
@@ -786,6 +831,8 @@ def main() -> int:
         ig_uploaded = False
         ig_result = None
         full_caption = f"{hook_plan.get('caption', '')}\n\n{' '.join(hook_plan.get('hashtags') or [])}".strip()
+        posted_history_data = load_posted_history(POSTED_HISTORY_PATH)
+        already_posted, already_posted_reason = is_already_posted(track_info, posted_history_data)
 
         if run_mode == "bootcamp":
             if ref_videos_synthesized < 1:
@@ -795,7 +842,13 @@ def main() -> int:
                     f"reference_videos_synthesized={ref_videos_synthesized} (baseline; need >= 1 real reference video to finalize/publish)"
                 )
             elif newly_finalized and vision_gate_ok:
-                if ig_user_id and ig_access_token:
+                if already_posted:
+                    gate_status = "FINALIZED — Duplicate Upload Skipped"
+                    gate_reason = (
+                        f"Track '{track_info.get('title')}' already recorded in {POSTED_HISTORY_PATH} "
+                        f"({already_posted_reason}); skipped duplicate Instagram upload"
+                    )
+                elif ig_user_id and ig_access_token:
                     try:
                         print("[bootcamp] Parity reached (finalized=true) — publishing winning Reel to Instagram immediately...")
                         ig_result = upload_to_instagram_reel(
@@ -807,12 +860,33 @@ def main() -> int:
                             public_video_url=public_video_url,
                         )
                         ig_uploaded = True
+                        record_posted_track(
+                            POSTED_HISTORY_PATH,
+                            artist=str(track_info.get("artist") or ""),
+                            title=str(track_info.get("title") or ""),
+                            source_url=str(track_info.get("youtube_url") or ""),
+                            source_id=str(track_info.get("youtube_id") or ""),
+                            ig_media_id=str((ig_result or {}).get("media_id") or ""),
+                        )
+                        print(f"[instagram] Logged published Reel to {POSTED_HISTORY_PATH}")
                         gate_status = "FINALIZED — Reference Parity Reached & PUBLISHED"
                         gate_reason = (
                             f"Bootcamp round {pipeline_state['bootcamp_rounds']} hit {best_vision.get('score')}/10 "
                             f"with refs={ref_videos_synthesized} and indistinguishable_from_reference=True — published immediately to Instagram"
                         )
                     except Exception as exc:  # noqa: BLE001
+                        if _is_ig_token_error(exc):
+                            send_alert(
+                                "IG_ACCESS_TOKEN failure during publish",
+                                f"Bootcamp immediate Instagram upload failed with auth/expiry error: {exc}",
+                                level="critical",
+                            )
+                        else:
+                            send_alert(
+                                "Instagram upload failed",
+                                f"Bootcamp immediate Instagram upload failed: {exc}",
+                                level="error",
+                            )
                         gate_status = "FINALIZED — Reference Parity Reached (Upload Error)"
                         gate_reason = (
                             f"Bootcamp round {pipeline_state['bootcamp_rounds']} finalized at {best_vision.get('score')}/10 "
@@ -862,6 +936,13 @@ def main() -> int:
             gate_status = "NEEDS_REVIEW — Upload Blocked"
             gate_reason = f"Pre-render Critic score={critic_result.get('score')}/10 < 8.0"
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
+        elif already_posted:
+            gate_status = "SKIPPED — Duplicate Track"
+            gate_reason = (
+                f"Track '{track_info.get('title')}' already recorded in {POSTED_HISTORY_PATH} "
+                f"({already_posted_reason}); skipped duplicate Instagram upload"
+            )
+            print(f"[instagram] {gate_status}: {gate_reason}.")
         elif dry_run:
             gate_status = "APPROVED (DRY_RUN)"
             gate_reason = (
@@ -877,15 +958,39 @@ def main() -> int:
             )
             print(f"[instagram] {gate_status} — skipping upload. Artifact ready at {output_video}.")
         else:
-            ig_result = upload_to_instagram_reel(
-                video_path=output_video,
-                caption=full_caption,
-                ig_user_id=ig_user_id,
-                ig_access_token=ig_access_token,
-                api_version=ig_api_version,
-                public_video_url=public_video_url,
-            )
+            try:
+                ig_result = upload_to_instagram_reel(
+                    video_path=output_video,
+                    caption=full_caption,
+                    ig_user_id=ig_user_id,
+                    ig_access_token=ig_access_token,
+                    api_version=ig_api_version,
+                    public_video_url=public_video_url,
+                )
+            except Exception as exc:  # noqa: BLE001
+                if _is_ig_token_error(exc):
+                    send_alert(
+                        "IG_ACCESS_TOKEN failure during publish",
+                        f"Daily Instagram upload failed with auth/expiry error: {exc}",
+                        level="critical",
+                    )
+                else:
+                    send_alert(
+                        "Instagram upload failed",
+                        f"Daily Instagram upload failed: {exc}",
+                        level="error",
+                    )
+                raise
             ig_uploaded = True
+            record_posted_track(
+                POSTED_HISTORY_PATH,
+                artist=str(track_info.get("artist") or ""),
+                title=str(track_info.get("title") or ""),
+                source_url=str(track_info.get("youtube_url") or ""),
+                source_id=str(track_info.get("youtube_id") or ""),
+                ig_media_id=str((ig_result or {}).get("media_id") or ""),
+            )
+            print(f"[instagram] Logged published Reel to {POSTED_HISTORY_PATH}")
             gate_status = "PUBLISHED"
             gate_reason = (
                 f"Passed all gates ({best_vision.get('score')}/10, blind_parity=True, finalized=True) "
@@ -1010,6 +1115,33 @@ def main() -> int:
             print(f"[main] Updated {history_path}")
 
         return 0
+    except Exception as exc:
+        try:
+            fail_events = record_bootcamp_outcome(
+                pipeline_state,
+                run_mode=run_mode,
+                succeeded=False,
+                failure_reason=str(exc),
+            )
+            pipeline_state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
+            pipeline_state["last_run_mode"] = run_mode
+            save_json(PIPELINE_STATE_PATH, pipeline_state)
+            if fail_events.get("pause_triggered"):
+                send_alert(
+                    "Bootcamp paused after repeated failures",
+                    f"Run failed ({type(exc).__name__}: {str(exc)[:240]}). Backoff triggered: {fail_events['pause_reason']}.",
+                    level="critical",
+                    context=f"paused_until={pipeline_state.get('bootcamp_paused_until_utc', '')}",
+                )
+            elif not _is_ig_token_error(exc):
+                send_alert(
+                    f"lyric-reels-bot run failed ({run_mode})",
+                    f"{type(exc).__name__}: {str(exc)[:300]}",
+                    level="error",
+                )
+        except Exception as inner_exc:  # noqa: BLE001
+            print(f"[main] Failed to record failure state/alert cleanly: {inner_exc}")
+        raise
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

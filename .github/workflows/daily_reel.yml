@@ -33,7 +33,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Determine run mode & check bootcamp finalization gate
+      - name: Determine run mode & check bootcamp finalization/backoff gate
         id: gate
         run: |
           if [ "${{ github.event.schedule }}" = "*/20 * * * *" ]; then
@@ -43,16 +43,19 @@ jobs:
           else
             RUN_MODE="manual"
           fi
-          FINALIZED=$(python3 -c "import json, pathlib; p=pathlib.Path('data/pipeline_state.json'); d=json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}; print('true' if d.get('finalized') is True else 'false')")
+          GUARD_JSON=$(python3 -m utils.loop_guard --state data/pipeline_state.json --check)
+          FINALIZED=$(python3 -c "import json, sys; print('true' if json.loads(sys.argv[1]).get('finalized') else 'false')" "$GUARD_JSON")
+          SHOULD_SKIP=$(python3 -c "import json, sys; print('true' if json.loads(sys.argv[1]).get('skip') else 'false')" "$GUARD_JSON")
+          SKIP_REASON=$(python3 -c "import json, sys; print(json.loads(sys.argv[1]).get('reason', ''))" "$GUARD_JSON")
           echo "run_mode=${RUN_MODE}" >> "$GITHUB_OUTPUT"
           echo "finalized=${FINALIZED}" >> "$GITHUB_OUTPUT"
-          if [ "$RUN_MODE" = "bootcamp" ] && [ "$FINALIZED" = "true" ]; then
+          if [ "$RUN_MODE" = "bootcamp" ] && [ "$SHOULD_SKIP" = "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Bootcamp skipped: data/pipeline_state.json already has finalized=true."
+            echo "Bootcamp skipped: ${SKIP_REASON}"
             {
               echo "## @lyrisongs Bootcamp — Skipped"
               echo ""
-              echo "\`data/pipeline_state.json\` already has \`finalized: true\` — exiting immediately."
+              echo "Reason: ${SKIP_REASON}"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -97,6 +100,7 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Run @lyrisongs Two-Phase multi-agent pipeline
+        id: pipeline
         if: ${{ steps.gate.outputs.skip != 'true' }}
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -108,6 +112,9 @@ jobs:
           SCRAPFLY_KEY: ${{ secrets.SCRAPFLY_KEY }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           WHISPER_MODEL: 'base'
           RUN_MODE: ${{ steps.gate.outputs.run_mode }}
           DRY_RUN: ${{ steps.gate.outputs.run_mode == 'bootcamp' && 'true' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || 'false') }}
@@ -167,6 +174,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Notify on workflow failure outside main.py
+        if: ${{ failure() && steps.gate.outputs.skip != 'true' && steps.pipeline.outcome != 'failure' }}
+        continue-on-error: true
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 -m utils.alerts \
+            --title "lyric-reels-bot workflow failed" \
+            --message "A workflow step outside main.py failed during run_mode=${{ steps.gate.outputs.run_mode }}." \
+            --level error \
+            --context "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
       - name: Persist bot memory, pipeline state (and winning bootcamp changes) to main
         if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' }}
         continue-on-error: true
@@ -174,7 +195,7 @@ jobs:
           RUN_MODE="${{ steps.gate.outputs.run_mode }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json data/pipeline_state.json data/watchlist.json data/supervisor_decisions.json
+          git add -- references/analyzed/ viral_playbook.json history.json data/master_playbook.json data/pipeline_state.json data/watchlist.json data/supervisor_decisions.json data/posted_history.json
 
           if [ "$RUN_MODE" = "bootcamp" ] && [ -f output/self_improve.json ]; then
             FILES=$(python -c "import json; d=json.load(open('output/self_improve.json', encoding='utf-8')); fs=(['data/render_config.json'] if d.get('config_changed') else []) + (list(d.get('code_files_changed') or []) if d.get('improved') else []); print('\n'.join(dict.fromkeys(fs)))")

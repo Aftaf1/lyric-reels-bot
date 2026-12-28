@@ -104,8 +104,17 @@ RETRY_LIMIT_BOUNDS: dict[str, tuple[int, int]] = {
 }
 
 MIN_REPEAT_FOR_TUNING = 2
+MIN_RUNS_BETWEEN_EDITS = 3
 MAX_DECISIONS_KEPT = 50
 REGRESSION_TOLERANCE = 0.1
+
+
+def runs_since_last_applied_edit(decisions: list[dict[str, Any]]) -> Optional[int]:
+    """Return how many runs have elapsed since the last applied autonomous edit (1 = previous run)."""
+    for offset, entry in enumerate(reversed(decisions or []), start=1):
+        if isinstance(entry, dict) and entry.get("applied") is True:
+            return offset
+    return None
 
 
 def is_forbidden_path(rel_path: str) -> bool:
@@ -641,7 +650,7 @@ def _consult_strongest_gemini(
         "and previous supervisor decisions.\n"
         "RULES:\n"
         "- Identify the SINGLE BIGGEST bottleneck across viral_scout, reference_synthesizer, planner, renderer, vision_critic.\n"
-        "- Propose parameter tweaks ONLY if `consecutive_bottleneck_count >= 2` (do not overfit on one-off runs).\n"
+        "- Propose parameter tweaks ONLY if `consecutive_bottleneck_count >= 2` AND `cooldown_active` is false (at most 1 edit every 3 runs; do not overfit on one-off runs).\n"
         "- NEVER propose editing .github/workflows/, secrets, target_score_threshold, default_aspect_ratio_mode, "
         "finalized, min_style_similarity, min_engagement, seen_urls, or any .py/.tsx code.\n"
         "- Only non-locked keys allowed in `proposed_adjustments`: "
@@ -813,6 +822,8 @@ def run(
     prev_cat = decisions_data.get("last_bottleneck_category")
     prev_streak = int(decisions_data.get("consecutive_bottleneck_count") or 0)
     repeat_count = (prev_streak + 1) if prev_cat == bottleneck["category"] else 1
+    runs_since_edit = runs_since_last_applied_edit(list(decisions_data.get("decisions") or []))
+    cooldown_active = runs_since_edit is not None and runs_since_edit < MIN_RUNS_BETWEEN_EDITS
 
     # 3. Consult strongest available Gemini model
     dashboard_payload = {
@@ -821,6 +832,9 @@ def run(
         "agent_health": agent_health,
         "deterministic_bottleneck": bottleneck,
         "consecutive_bottleneck_count": repeat_count,
+        "runs_since_last_edit": runs_since_edit,
+        "min_runs_between_edits": MIN_RUNS_BETWEEN_EDITS,
+        "cooldown_active": cooldown_active,
         "score_trends": trends,
         "pipeline_state": pipeline_state,
         "master_playbook": {
@@ -877,7 +891,8 @@ def run(
         if isinstance(llm_data.get("executive_summary_5lines"), list):
             gemini_summary_lines = [str(x) for x in llm_data["executive_summary_5lines"]]
 
-    # 4. Safe autonomous tuning ONLY when bottleneck repeats & previous edit didn't just revert
+    # 4. Safe autonomous tuning ONLY when bottleneck repeats (>=2), cooldown expired (>=3 runs since last edit),
+    #    and previous edit didn't just revert.
     applied = False
     applied_diff: dict[str, Any] = {}
     before_snap: dict[str, Any] = {}
@@ -885,7 +900,12 @@ def run(
     validation_note = "hard guards locked"
 
     just_reverted = bool(revert_note and "Regressed" in revert_note)
-    if repeat_count >= MIN_REPEAT_FOR_TUNING and not just_reverted and bottleneck["category"] != "none_healthy":
+    if (
+        repeat_count >= MIN_REPEAT_FOR_TUNING
+        and not cooldown_active
+        and not just_reverted
+        and bottleneck["category"] != "none_healthy"
+    ):
         proposed = _sanitize_proposed_adjustments(raw_adjustments, bottleneck["category"])
         if not proposed and not llm_data:
             proposed = _sanitize_proposed_adjustments(
@@ -934,6 +954,9 @@ def run(
     elif just_reverted:
         validation_status = "reverted_previous"
         validation_note = "reverted prior regression"
+    elif repeat_count >= MIN_REPEAT_FOR_TUNING and cooldown_active:
+        validation_status = "skipped_cooldown"
+        validation_note = f"cooldown active ({runs_since_edit}/{MIN_RUNS_BETWEEN_EDITS} runs since last edit)"
 
     refs = int(master_playbook.get("source_count") or 0)
     exec_lines = _build_5_line_summary(
@@ -961,6 +984,8 @@ def run(
         "bottleneck_category": bottleneck["category"],
         "bottleneck_severity": bottleneck["severity"],
         "consecutive_bottleneck_count": repeat_count,
+        "runs_since_last_edit": runs_since_edit,
+        "cooldown_active": cooldown_active,
         "reasoning": reasoning,
         "recommended_human_action": bottleneck["recommended_human_action"],
         "applied": applied,
@@ -994,6 +1019,8 @@ def run(
         "agent_health": agent_health,
         "bottleneck": bottleneck,
         "consecutive_bottleneck_count": repeat_count,
+        "runs_since_last_edit": runs_since_edit,
+        "cooldown_active": cooldown_active,
         "score_trends": trends,
         "applied": applied,
         "applied_diff": applied_diff,

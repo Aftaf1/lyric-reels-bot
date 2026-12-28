@@ -101,6 +101,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T10:33:47.370634+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Husan",
+      "artist": "Anuv Jain",
+      "song_key": "husan::anuv jain",
+      "language": "Hindi",
+      "archetype_id": "painterly_romance_contrast",
+      "original_concept": "A solitary midnight room illuminated only by the flickering flame of an antique candle, where drifting wax trails and blooming silk threads visually map out the breathless surrender of unspoken devotion.",
+      "palette_primary": "#EFE6E1",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.7,
+      "vision_score": 9.2,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

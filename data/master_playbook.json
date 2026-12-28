@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-28T22:21:12.993852+00:00",
+  "synthesized_at_utc": "2026-12-28T23:01:41.710831+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed 9:16 vertical video with zero letterboxing, immersive Ken Burns slow pushes, and centered dramatic character portraits.",
+    "framing": "Full-bleed 9:16 cinematic vertical framing with zero letterboxing, maintaining edge-to-edge immersion.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "high emotional resonance, cinematic and fluid",
-      "rule": "match cuts and lyric cadence exactly to beat drops, maintaining consistent visual flow without abrupt jumps."
+      "energy": "Dynamic and rhythmic, matching beat drops with seamless fluid transitions.",
+      "rule": "Cuts should feel motivated by lyric cadence and emotional shifts rather than fixed intervals."
     },
     "typography_hierarchy": {
-      "display_style": "elegant glowing cursive serif or high-contrast outlined gothic script",
-      "secondary_style": "clean minimalist tracking sans-serif",
-      "placement": "center-third over key character interaction areas",
-      "rule": "ensure maximum legibility against complex backgrounds using soft drop shadows and internal glows."
+      "display_style": "Large handwritten script or serif font with subtle edge glow",
+      "secondary_style": "Clean minimal sans-serif for contextual lyrics",
+      "placement": "Center-lower third with organic tracking",
+      "rule": "Ensure high legibility against varied background luminance using drop shadows and inner glows."
     },
     "active_word_highlight": {
-      "style": "bright golden-white or warm amber emission with subtle scale pulsation on active syllables"
+      "style": "Bright warm gold or pristine white color pop with kinetic scaling on active lyrics."
     },
     "color_grading": {
-      "contrast_target": "rich dark cinematic contrast with warm golden highlights and deep crushed blacks",
+      "contrast_target": "Medium-high cinematic contrast with deep blacks and rich tonal separation",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "muted romantic tones with selective warm pops"
+      "saturation_style": "Muted atmospheric palette with warm highlights and moody undertones."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "open with an immediate high-impact dramatic visual paired with title card fade-in to secure viewer retention."
+      "rule": "Immediate visual impact with a bold title statement and high contrast motion right at frame zero."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to deep obsidian shadow with lingering warm letterglow"
+      "style": "Smooth fade to black with lingering soft glow and text dissolution."
     }
   },
   "recommended_render_defaults": {
@@ -50,7 +50,7 @@
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.13
+    "ken_burns_zoom": 1.18
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

@@ -491,6 +491,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T23:09:08.124062+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Chosen",
+      "artist": "Diljit Dosanjh",
+      "song_key": "chosen::diljit dosanjh",
+      "language": "Punjabi",
+      "archetype_id": "minimalist_editorial",
+      "original_concept": "A sleek, industrial obsidian garage at midnight where reflective chrome surfaces, glowing neon amber lighting, and low-angle motion capture the unshakeable confidence and magnetic swagger of Diljit's delivery.",
+      "palette_primary": "#F2F2F2",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 11.0,
+      "hook_duration_sec": 9.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.6,
+      "vision_score": 6.1,
+      "style_parity_score": 6.1,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

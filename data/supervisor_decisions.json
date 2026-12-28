@@ -4,7 +4,7 @@
     "max_critic_retries": 2,
     "max_vision_retries": 2
   },
-  "last_bottleneck_category": "none_healthy",
+  "last_bottleneck_category": "renderer_letterbox",
   "consecutive_bottleneck_count": 1,
   "decisions": [
     {
@@ -336,7 +336,62 @@
         "Consecutive bottleneck count remains at 1, keeping parameter tweaks locked per strict stability rules.",
         "System is operating at peak efficiency awaiting human review clearance for final asset upload."
       ]
+    },
+    {
+      "timestamp": "2026-12-28T16:51:04.748184+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "below_gate (8.1, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 9.5,
+        "curr_vision_score": 8.1,
+        "vision_delta": -1.4,
+        "avg_recent_vision_score": 9.16,
+        "avg_recent_plan_score": 8.65,
+        "curr_plan_score": 8.7,
+        "trend_direction": "regressing",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "renderer",
+      "bottleneck_category": "renderer_letterbox",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": null,
+      "cooldown_active": false,
+      "reasoning": "Although the deterministic bottleneck points to the renderer, consecutive_bottleneck_count is currently 1 and cooldown rules mandate waiting for at least 2 consecutive occurrences before editing parameters. Therefore, no parameter adjustments are proposed in this cycle while we maintain close observation.",
+      "recommended_human_action": "Ensure aspect_ratio_mode stays full_9_16 with no black bars.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "hard guards locked",
+      "vision_score_at_decision": 8.1,
+      "hard_failures_at_decision": 2,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Meta-Supervisor inspection complete for @lyrisongs bootcamp run.",
+        "Vision critic score regressed to 8.1 due to persistent letterboxing/black bars.",
+        "Deterministic bottleneck identifies renderer letterboxing as the primary active issue.",
+        "Consecutive bottleneck count is 1, so parameter adjustments remain on hold per safety rules.",
+        "System maintaining stable playbook state while observing upcoming rendering cycles."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T16:31:38.588658+00:00"
+  "last_run_utc": "2026-12-28T16:51:04.748184+00:00"
 }

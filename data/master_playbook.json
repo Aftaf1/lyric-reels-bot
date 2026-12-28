@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-28T16:27:30.794815+00:00",
+  "synthesized_at_utc": "2026-12-28T16:44:35.308298+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_9_16",
+    "framing": "full_bleed_9_16_vertical",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "dynamic",
-      "rule": "Sync cuts tightly to lyrical drops and beat accents."
+      "energy": "dynamic and atmospheric",
+      "rule": "sync scene transitions and kinetic text pulses precisely to musical downbeats"
     },
     "typography_hierarchy": {
-      "display_style": "bold serif tracking-wide",
-      "secondary_style": "clean sans-serif sub-text",
-      "placement": "center third",
-      "rule": "High contrast, drop-shadowed lyrics ensuring instant legibility over complex backgrounds."
+      "display_style": "bold glowing serif or cursive kinetic typography",
+      "secondary_style": "clean minimalist sans-serif subtext",
+      "placement": "centered or dynamic lower-third overlay",
+      "rule": "maintain high contrast against dark moody backgrounds with soft outer glows"
     },
     "active_word_highlight": {
-      "style": "glow and scale up on active lyric word"
+      "style": "bright color pop, scale bounce, or luminous glow on active lyric"
     },
     "color_grading": {
-      "contrast_target": "medium-high cinematic",
+      "contrast_target": "deep cinematic shadows with rich midtone saturation",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "rich moody tones with deep blacks"
+      "saturation_style": "moody, desaturated base with selective warm/cool accents"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "Immediate high-impact visual & lyric punch in the first 2 seconds to eliminate drop-off."
+      "rule": "open with high-impact visual scale punch and immediate lyric title card"
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to black with lingering echo glow"
+      "style": "smooth fade to black with lingering ambient glow and slow zoom"
     }
   },
   "recommended_render_defaults": {

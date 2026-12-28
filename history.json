@@ -277,6 +277,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T16:51:04.750726+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Making Memories",
+      "artist": "Karan Auyla",
+      "song_key": "making memories::karan auyla",
+      "language": "Punjabi",
+      "archetype_id": "warm_golden_hour_nostalgia",
+      "original_concept": "A solitary dashboard clock ticking in a parked car while street-side autumn leaves drift across the windshield, gradually reflecting ghosts of past late-night conversations in the rearview mirror.",
+      "palette_primary": "#E29578",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.7,
+      "vision_score": 8.1,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

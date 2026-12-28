@@ -299,6 +299,32 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T17:49:05.793295+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Aeronautances",
+      "artist": "Sabrina Carpenter",
+      "song_key": "aeronautances::sabrina carpenter",
+      "language": "English",
+      "archetype_id": "minimalist_editorial_kinetic",
+      "original_concept": "A surreal vanity mirror at midnight where velvet lipstick tubes levitate and write glowing cursive phrases across frosted glass, mirroring a clever late-night obsession.",
+      "palette_primary": "#E2B899",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 11.0,
+      "hook_duration_sec": 9.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 8.1,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

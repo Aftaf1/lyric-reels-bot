@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-28T16:44:35.308298+00:00",
+  "synthesized_at_utc": "2026-12-28T17:40:53.568406+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
@@ -9,25 +9,25 @@
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "dynamic and atmospheric",
-      "rule": "sync scene transitions and kinetic text pulses precisely to musical downbeats"
+      "energy": "high_dynamic_lyric_sync",
+      "rule": "maintain smooth cross-dissolving transitions tied directly to lyrical peaks and downbeats"
     },
     "typography_hierarchy": {
-      "display_style": "bold glowing serif or cursive kinetic typography",
-      "secondary_style": "clean minimalist sans-serif subtext",
-      "placement": "centered or dynamic lower-third overlay",
-      "rule": "maintain high contrast against dark moody backgrounds with soft outer glows"
+      "display_style": "bold_cinematic_script_or_serif",
+      "secondary_style": "clean_tracked_sans",
+      "placement": "centered_lower_third",
+      "rule": "prominent glowing or textured typography that anchors the visual focus without obscuring core character action"
     },
     "active_word_highlight": {
-      "style": "bright color pop, scale bounce, or luminous glow on active lyric"
+      "style": "bright_luminance_pop_with_subtle_bloom"
     },
     "color_grading": {
-      "contrast_target": "deep cinematic shadows with rich midtone saturation",
+      "contrast_target": "cinematic_rich_shadows",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "moody, desaturated base with selective warm/cool accents"
+      "saturation_style": "moody_desaturated_with_warm_highlights"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "open with high-impact visual scale punch and immediate lyric title card"
+      "rule": "immediate high-impact lyric display coupled with a rapid zoom burst to capture initial retention"
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to black with lingering ambient glow and slow zoom"
+      "style": "smooth fade to deep cinematic vignette with lingering text decay"
     }
   },
   "recommended_render_defaults": {
@@ -63,12 +63,6 @@
       "filename": "Screenrecording_20261227_123010.mp4",
       "stem": "screenrecording_20261227_123010",
       "size_bytes": 22024887,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 103.71,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 5.4,
       "cut_count": 2,
       "brightness": 0.191,
@@ -79,18 +73,18 @@
         "#30131B",
         "#F9FBF8",
         "#28292F"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 103.71,
+        "aspect_ratio": "1080x2400"
+      }
     },
     {
       "filename": "Screenrecording_20261227_141608.mp4",
       "stem": "screenrecording_20261227_141608",
       "size_bytes": 14429387,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 101.96,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 4.89,
       "cut_count": 2,
       "brightness": 0.252,
@@ -101,18 +95,18 @@
         "#F9FBF8",
         "#282A2D",
         "#91704C"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 101.96,
+        "aspect_ratio": "1080x2400"
+      }
     },
     {
       "filename": "Screenrecording_20261227_141640.mp4",
       "stem": "screenrecording_20261227_141640",
       "size_bytes": 19082234,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 108.08,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 8.0,
       "cut_count": 0,
       "brightness": 0.17,
@@ -123,18 +117,18 @@
         "#2C2A2B",
         "#291815",
         "#4A352D"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 108.08,
+        "aspect_ratio": "1080x2400"
+      }
     },
     {
       "filename": "Screenrecording_20261227_142300.mp4",
       "stem": "screenrecording_20261227_142300",
       "size_bytes": 19774818,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 120.0,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 6.23,
       "cut_count": 2,
       "brightness": 0.11,
@@ -145,18 +139,18 @@
         "#31060C",
         "#4A0711",
         "#492E2C"
-      ]
-    },
-    {
-      "filename": "Screenrecording_20261227_142516.mp4",
-      "stem": "screenrecording_20261227_142516",
-      "size_bytes": 18167247,
+      ],
       "specs": {
         "width": 1080,
         "height": 2400,
         "fps": 120.0,
         "aspect_ratio": "1080x2400"
-      },
+      }
+    },
+    {
+      "filename": "Screenrecording_20261227_142516.mp4",
+      "stem": "screenrecording_20261227_142516",
+      "size_bytes": 18167247,
       "avg_cut_length_sec": 2.55,
       "cut_count": 7,
       "brightness": 0.127,
@@ -167,18 +161,18 @@
         "#2A0F0D",
         "#262628",
         "#4C4B58"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 120.0,
+        "aspect_ratio": "1080x2400"
+      }
     },
     {
       "filename": "Screenrecording_20261227_142602.mp4",
       "stem": "screenrecording_20261227_142602",
       "size_bytes": 7790150,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 30.82,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 5.14,
       "cut_count": 2,
       "brightness": 0.143,
@@ -189,18 +183,18 @@
         "#F5F2F7",
         "#CFCDD2",
         "#AFADB2"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 30.82,
+        "aspect_ratio": "1080x2400"
+      }
     },
     {
       "filename": "Screenrecording_20261227_144051.mp4",
       "stem": "screenrecording_20261227_144051",
       "size_bytes": 40365490,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 106.84,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 8.0,
       "cut_count": 0,
       "brightness": 0.168,
@@ -211,18 +205,18 @@
         "#4F112D",
         "#AC2839",
         "#943449"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 106.84,
+        "aspect_ratio": "1080x2400"
+      }
     },
     {
       "filename": "Screenrecording_20261227_144128.mp4",
       "stem": "screenrecording_20261227_144128",
       "size_bytes": 13467158,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 76.86,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 2.71,
       "cut_count": 7,
       "brightness": 0.232,
@@ -233,18 +227,18 @@
         "#ECEEEA",
         "#CCCFCA",
         "#2B5424"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 76.86,
+        "aspect_ratio": "1080x2400"
+      }
     },
     {
       "filename": "Screenrecording_20261227_145435.mp4",
       "stem": "screenrecording_20261227_145435",
       "size_bytes": 29534629,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 240.0,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 8.0,
       "cut_count": 0,
       "brightness": 0.084,
@@ -255,18 +249,18 @@
         "#121826",
         "#172533",
         "#292C32"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 240.0,
+        "aspect_ratio": "1080x2400"
+      }
     },
     {
       "filename": "Screenrecording_20261227_145518.mp4",
       "stem": "screenrecording_20261227_145518",
       "size_bytes": 4106922,
-      "specs": {
-        "width": 1080,
-        "height": 2400,
-        "fps": 120.0,
-        "aspect_ratio": "1080x2400"
-      },
       "avg_cut_length_sec": 1.17,
       "cut_count": 8,
       "brightness": 0.474,
@@ -277,18 +271,18 @@
         "#FCFEFC",
         "#D1D3D2",
         "#2C2D2F"
-      ]
-    },
-    {
-      "filename": "Screenrecording_20261227_145541.mp4",
-      "stem": "screenrecording_20261227_145541",
-      "size_bytes": 11684254,
+      ],
       "specs": {
         "width": 1080,
         "height": 2400,
         "fps": 120.0,
         "aspect_ratio": "1080x2400"
-      },
+      }
+    },
+    {
+      "filename": "Screenrecording_20261227_145541.mp4",
+      "stem": "screenrecording_20261227_145541",
+      "size_bytes": 11684254,
       "avg_cut_length_sec": 6.84,
       "cut_count": 1,
       "brightness": 0.207,
@@ -299,9 +293,18 @@
         "#FBEFD5",
         "#AED9E4",
         "#1D253A"
-      ]
+      ],
+      "specs": {
+        "width": 1080,
+        "height": 2400,
+        "fps": 120.0,
+        "aspect_ratio": "1080x2400"
+      }
     }
   ],
   "synthesis_source": "gemini:gemini-3.5-flash-lite",
-  "duration_policy": "style_only_ignore_reference_total_duration"
+  "duration_policy": "style_only_ignore_reference_total_duration",
+  "supervisor_weights": {
+    "framing": 1.4
+  }
 }

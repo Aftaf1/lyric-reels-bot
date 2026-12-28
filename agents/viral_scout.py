@@ -594,6 +594,118 @@ def _merge_stronger_traits(master_playbook: dict[str, Any], gate_res: dict[str, 
     return True
 
 
+DEFAULT_TRENDING_CACHE_DIR = Path(".cache/trending_ref")
+TRENDING_SLICE_FILENAME = "trending_ref_20s.mp4"
+TRENDING_META_FILENAME = "trending_ref_meta.json"
+TRENDING_SLICE_MAX_SEC = 20.0
+TRENDING_SLICE_MAX_BYTES = 25 * 1024 * 1024
+
+
+def cache_trending_reel_slice(
+    clip_path: Path,
+    *,
+    url: str,
+    cache_dir: Path = DEFAULT_TRENDING_CACHE_DIR,
+    likes: Any = None,
+    views: Any = None,
+    style_score: Optional[float] = None,
+    accepted_style_gate: bool = False,
+    max_sec: float = TRENDING_SLICE_MAX_SEC,
+    max_bytes: int = TRENDING_SLICE_MAX_BYTES,
+) -> Optional[Path]:
+    """Trim and cache a <=20s compact MP4 slice of a viral/trending lyric Reel for retention parity benchmarking."""
+    import shutil
+    import subprocess
+
+    if not clip_path.exists() or clip_path.stat().st_size <= 20_000:
+        return None
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        print("[viral_scout] ffmpeg not found; cannot cache trimmed trending Reel slice.")
+        return None
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    dest = cache_dir / TRENDING_SLICE_FILENAME
+    tmp_dest = cache_dir / f".{TRENDING_SLICE_FILENAME}.tmp.mp4"
+    tmp_dest.unlink(missing_ok=True)
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-nostats",
+                "-loglevel",
+                "error",
+                "-i",
+                str(clip_path),
+                "-t",
+                f"{max_sec:.2f}",
+                "-vf",
+                "scale='min(720,iw)':-2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "28",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "96k",
+                "-movflags",
+                "+faststart",
+                str(tmp_dest),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+        if proc.returncode != 0 or not tmp_dest.exists() or tmp_dest.stat().st_size <= 20_000:
+            tmp_dest.unlink(missing_ok=True)
+            err = (proc.stderr or "").strip()[:160]
+            print(f"[viral_scout] Failed caching trending Reel slice for {url}: {err or 'empty output'}")
+            return None
+        if tmp_dest.stat().st_size > max_bytes:
+            tmp_dest.unlink(missing_ok=True)
+            print(f"[viral_scout] Trending Reel slice exceeded {max_bytes / (1024 * 1024):.1f} MB; skipping cache update.")
+            return None
+        tmp_dest.replace(dest)
+        meta = {
+            "url": url,
+            "cached_at_utc": datetime.now(timezone.utc).isoformat(),
+            "likes": likes,
+            "views": views,
+            "style_score": style_score,
+            "accepted_style_gate": bool(accepted_style_gate),
+            "slice_max_sec": max_sec,
+            "size_bytes": dest.stat().st_size,
+        }
+        save_json(cache_dir / TRENDING_META_FILENAME, meta)
+        print(f"[viral_scout] Cached trending Reel slice -> {dest} ({dest.stat().st_size / (1024 * 1024):.2f} MB, <= {max_sec:.0f}s)")
+        return dest
+    except Exception as exc:  # noqa: BLE001
+        tmp_dest.unlink(missing_ok=True)
+        print(f"[viral_scout] Failed caching trending Reel slice ({type(exc).__name__}: {exc})")
+        return None
+
+
+def load_cached_trending_reel(
+    cache_dir: Path = DEFAULT_TRENDING_CACHE_DIR,
+) -> tuple[Optional[Path], dict[str, Any]]:
+    """Return cached <=20s trending Reel MP4 path and metadata if available on disk."""
+    clip = cache_dir / TRENDING_SLICE_FILENAME
+    meta_path = cache_dir / TRENDING_META_FILENAME
+    if clip.exists() and clip.is_file() and clip.stat().st_size > 20_000:
+        meta = load_json(meta_path, default={}) or {}
+        return clip, meta if isinstance(meta, dict) else {}
+    return None, {}
+
+
 def run(
     watchlist_path: Path = Path("data/watchlist.json"),
     master_playbook_path: Path = Path("data/master_playbook.json"),
@@ -604,8 +716,9 @@ def run(
     yt_cookies: str = "",
     apify_token: str = "",
     scrapfly_key: str = "",
+    trending_cache_dir: Path = DEFAULT_TRENDING_CACHE_DIR,
 ) -> dict[str, Any]:
-    """Discover, engagement-filter, 8.8/10 style-gate, and synthesize fresh viral Reels."""
+    """Discover, engagement-filter, 8.8/10 style-gate, synthesize, and cache <=20s trending Reel slice."""
     watchlist = dict(DEFAULT_WATCHLIST)
     loaded = load_json(watchlist_path, default={}) or {}
     if isinstance(loaded, dict):
@@ -655,6 +768,9 @@ def run(
     }
 
     if not ranked:
+        cached_path, cached_meta = load_cached_trending_reel(trending_cache_dir)
+        summary["trending_video_path"] = str(cached_path) if cached_path else ""
+        summary["trending_video_meta"] = cached_meta
         summary["rate_limited"] = any(e.get("kind") == "rate_limit" for e in block_events)
         summary["login_blocked"] = any(e.get("kind") == "login_block" for e in block_events)
         if summary["rate_limited"] or summary["login_blocked"]:
@@ -674,6 +790,8 @@ def run(
     processed_downloads = 0
     seen_dirty = False
     playbook_dirty = False
+    best_accepted_clip: Optional[dict[str, Any]] = None
+    best_downloaded_clip: Optional[dict[str, Any]] = None
     root = repo_root or Path(__file__).resolve().parent.parent
 
     for cand in ranked:
@@ -725,6 +843,18 @@ def run(
             gemini_api_key=gemini_api_key,
         )
 
+        clip_entry = {
+            "path": clip_path,
+            "url": url,
+            "likes": cand.get("likes"),
+            "views": cand.get("views"),
+            "style_score": float(gate_res.get("style_similarity_score") or 0.0),
+            "accepted_style_gate": bool(gate_res.get("passed")),
+        }
+        eng_rank = int(cand.get("views") or 0) or int(cand.get("likes") or 0) * 10
+        if best_downloaded_clip is None or eng_rank > best_downloaded_clip["eng_rank"]:
+            best_downloaded_clip = {**clip_entry, "eng_rank": eng_rank}
+
         # Record evaluated URL so it is never re-analyzed
         seen_list.append(url)
         seen_set.add(url)
@@ -746,6 +876,9 @@ def run(
             continue
 
         # Passed BOTH engagement filter AND strict reference style gate!
+        if best_accepted_clip is None or clip_entry["style_score"] > best_accepted_clip["style_score"]:
+            best_accepted_clip = clip_entry
+
         merged = _merge_stronger_traits(master_playbook, gate_res, cand, avg_cut)
         if merged:
             playbook_dirty = True
@@ -796,6 +929,27 @@ def run(
         )
         print(f"[viral_scout] ACCEPTED {url} (style={gate_res['style_similarity_score']}/10, merged={merged}){edit_note}")
 
+    # Cache the best trending Reel slice (<=20s) for Viral/Retention Parity benchmarking.
+    chosen_trending = best_accepted_clip or best_downloaded_clip
+    cached_trending_path: Optional[Path] = None
+    cached_trending_meta: dict[str, Any] = {}
+    if chosen_trending is not None:
+        cached_trending_path = cache_trending_reel_slice(
+            chosen_trending["path"],
+            url=chosen_trending["url"],
+            cache_dir=trending_cache_dir,
+            likes=chosen_trending.get("likes"),
+            views=chosen_trending.get("views"),
+            style_score=chosen_trending.get("style_score"),
+            accepted_style_gate=chosen_trending.get("accepted_style_gate", False),
+        )
+        if cached_trending_path is not None:
+            _, cached_trending_meta = load_cached_trending_reel(trending_cache_dir)
+    if cached_trending_path is None:
+        cached_trending_path, cached_trending_meta = load_cached_trending_reel(trending_cache_dir)
+    summary["trending_video_path"] = str(cached_trending_path) if cached_trending_path else ""
+    summary["trending_video_meta"] = cached_trending_meta
+
     if seen_dirty:
         watchlist["seen_urls"] = list(dict.fromkeys(seen_list))[-MAX_SEEN_URLS:]
         watchlist["last_run_utc"] = datetime.now(timezone.utc).isoformat()
@@ -817,6 +971,7 @@ def run(
     print(
         f"[viral_scout] Done | source={summary['discovery_source']} discovered={summary['discovered_count']} "
         f"downloaded={summary['downloaded']} accepted={len(summary['accepted'])} "
-        f"discarded={len(summary['discarded'])} blocks={len(block_events)} code_edits={len(summary['code_files_changed'])}"
+        f"discarded={len(summary['discarded'])} blocks={len(block_events)} code_edits={len(summary['code_files_changed'])} "
+        f"trending_cache={'set' if summary.get('trending_video_path') else 'empty'}"
     )
     return summary

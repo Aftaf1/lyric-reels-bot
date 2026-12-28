@@ -215,6 +215,8 @@ def _write_github_step_summary(
         f"- **DRY_RUN:** `{dry_run}` | **Instagram Uploaded:** `{ig_uploaded}`",
         f"- **Pre-Render Plan Score:** `{plan_score}/10` (threshold `>= 8.0`)",
         f"- **Vision Critic Score (Before → Best):** `{first_score}/10` → **`{final_score}/10`** (threshold `>= {VISION_TARGET_SCORE}`)",
+        f"- **Style Parity (vs. Drive reference slice):** `{(best_vision.get('style_parity') or {}).get('score', best_vision.get('style_parity_score', 'n/a'))}/10` (`passed={(best_vision.get('style_parity') or {}).get('passed', False)}`)",
+        f"- **Viral/Retention Parity (vs. trending Reel slice):** `{((best_vision.get('viral_retention_parity') or {}).get('score')) if (best_vision.get('viral_retention_parity') or {}).get('score') is not None else 'n/a'}` (`passed={(best_vision.get('viral_retention_parity') or {}).get('passed', False)}`, `checked={(best_vision.get('viral_retention_parity') or {}).get('checked', False)}`)",
         f"- **Blind Parity (`indistinguishable_from_reference`):** `{parity_ok}`",
         f"- **Reference Videos Synthesized:** `{master_playbook.get('source_count', 0)}` (`{master_playbook.get('synthesis_source', 'baseline')}`)",
         "",
@@ -403,6 +405,18 @@ def main() -> int:
                 print(f"[main] viral_scout failed gracefully (continuing daily Reel): {exc}")
                 scout_summary = {"discovery_source": "error", "error": str(exc), "discovered_count": 0, "accepted": [], "discarded": []}
 
+        # Resolve cached/fresh <=20s trending Reel slice for Viral/Retention Parity benchmarking
+        trending_video_path: Optional[Path] = None
+        trending_video_meta: dict[str, Any] = {}
+        scout_trending_raw = str(scout_summary.get("trending_video_path") or "").strip()
+        if scout_trending_raw and Path(scout_trending_raw).exists():
+            trending_video_path = Path(scout_trending_raw)
+            trending_video_meta = dict(scout_summary.get("trending_video_meta") or {})
+        else:
+            trending_video_path, trending_video_meta = viral_scout.load_cached_trending_reel()
+        if trending_video_path:
+            print(f"[main] Using cached trending Reel slice for retention parity: {trending_video_path}")
+
         # 1c. Optional individual reference URL/video analyzer
         analyzer_result = viral_analyzer.run(
             references_dir=references_dir,
@@ -573,6 +587,8 @@ def main() -> int:
                     render_config=render_config,
                     reference_keyframes=reference_keyframes,
                     reference_videos=reference_videos,
+                    trending_video_path=trending_video_path,
+                    trending_video_meta=trending_video_meta,
                     out_frames_dir=cand_frames_dir,
                     gemini_api_key=gemini_api_key,
                     attempt=r_attempt,
@@ -1113,6 +1129,8 @@ def main() -> int:
                     "duration_source": track_info.get("duration_source", ""),
                     "critic_score": critic_result["score"],
                     "vision_score": best_vision.get("score"),
+                    "style_parity_score": best_vision.get("style_parity_score"),
+                    "viral_retention_score": best_vision.get("viral_retention_score"),
                     "blind_parity": bool(best_vision.get("indistinguishable_from_reference")),
                     "approved": bool(vision_gate_ok and critic_result.get("approved")),
                     "post_render_passed": bool(vision_gate_ok),

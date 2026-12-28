@@ -775,8 +775,9 @@ def _prepare_reference_video_slice(
     out_dir: Path,
     max_sec: float = REF_VIDEO_SLICE_MAX_SEC,
     max_bytes: int = MAX_GEMINI_VIDEO_UPLOAD_BYTES,
+    dest_name: str = "ref_slice_20s.mp4",
 ) -> tuple[Path | None, float, str]:
-    """Trim and transcode the top Google Drive reference clip to a compact <=20s MP4 slice for File API upload."""
+    """Trim and transcode a reference/trending clip to a compact <=20s MP4 slice for File API upload."""
     import shutil
     import subprocess
 
@@ -790,7 +791,7 @@ def _prepare_reference_video_slice(
 
     src = candidates[0]
     out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / "ref_slice_20s.mp4"
+    dest = out_dir / dest_name
     dest.unlink(missing_ok=True)
     try:
         proc = subprocess.run(
@@ -836,11 +837,11 @@ def _prepare_reference_video_slice(
         if dest.stat().st_size > max_bytes:
             sz_mb = dest.stat().st_size / (1024 * 1024)
             dest.unlink(missing_ok=True)
-            return None, 0.0, f"trimmed reference slice exceeds size limit ({sz_mb:.1f} MB > {max_bytes / (1024 * 1024):.1f} MB)"
+            return None, 0.0, f"trimmed video slice exceeds size limit ({sz_mb:.1f} MB > {max_bytes / (1024 * 1024):.1f} MB)"
         return dest, max_sec, ""
     except Exception as exc:  # noqa: BLE001
         dest.unlink(missing_ok=True)
-        return None, 0.0, f"reference slice error ({type(exc).__name__}: {exc})"
+        return None, 0.0, f"video slice error ({type(exc).__name__}: {exc})"
 
 
 def _delete_gemini_file_safely(client: Any, uploaded: Any) -> None:
@@ -850,6 +851,266 @@ def _delete_gemini_file_safely(client: Any, uploaded: Any) -> None:
         client.files.delete(name=uploaded.name)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _build_viral_retention_prompt(
+    *,
+    mode_header: str,
+    track_info: dict | None,
+    trending_meta: dict,
+    actual_dur: float,
+    motion_delta: float,
+    cut_count: int,
+    avg_shot_sec: float,
+    lyric_texts: list[str],
+    audio_lyric_check: dict,
+    target_score: float,
+) -> str:
+    tinfo = track_info or {}
+    return (
+        "You are a ruthless short-form Viral Retention & Reels Growth Critic for @lyrisongs.\n"
+        f"{mode_header}\n\n"
+        "BENCHMARK PURPOSE: Score ONLY Viral/Retention Parity against the trending Reel — DO NOT grade Google Drive collage style here.\n"
+        f"Trending Reel metadata: url={trending_meta.get('url', 'unknown')}, likes={trending_meta.get('likes')}, views={trending_meta.get('views')}\n"
+        f"Our Track: '{tinfo.get('title', 'unknown')}' by {tinfo.get('artist', 'unknown')} ({tinfo.get('language', 'unknown')}, energy={tinfo.get('energy_level', 'mid')})\n"
+        f"Planned retention duration: target_total={tinfo.get('target_total_duration_sec', actual_dur)}s "
+        f"(extended={tinfo.get('payoff_requires_extension', False)}, rationale='{tinfo.get('duration_rationale', '')}')\n"
+        f"Measured rendered specs: duration={actual_dur:.2f}s, motion_delta={motion_delta}, scene_cuts={cut_count}, avg_shot_sec={avg_shot_sec:.2f}s\n"
+        f"On-screen lyrics: {lyric_texts}\n"
+        f"Audio-to-Lyric QA: verified={audio_lyric_check.get('verified')}, failed={audio_lyric_check.get('failed')}, note='{audio_lyric_check.get('reason', '')}'\n\n"
+        "Score EACH retention dimension ruthlessly from 0.0 to 10.0:\n"
+        "1. `first_2s_hook_strength`: Does frame 0–2s stop the scroll immediately like the trending Reel?\n"
+        "2. `cut_and_lyric_pacing`: Do cuts and lyric phrase turnovers match viral short-form tempo (no sluggish holds or cramped flashes)?\n"
+        "3. `beat_sync_and_audio_mix`: Do visual emphasis and active words lock cleanly to beats with clear, balanced vocals?\n"
+        "4. `replay_loopability`: Does the ending loop/resolve cleanly enough to drive rewatches (not abruptly stalling)?\n"
+        "5. `optimal_trending_duration`: Is total duration squarely in the high-retention 7–15s sweet spot (or genuinely justified if extended for lyric payoff)?\n"
+        f"Set `matches_viral_benchmark: true` ONLY if our Reel genuinely rivals the trending Reel on retention (avg >= {target_score}/10).\n"
+        "Return ONLY valid JSON:\n"
+        "{\n"
+        '  "matches_viral_benchmark": false,\n'
+        '  "viral_parity_notes": "direct comparison of first-2s hook, pacing, beat sync, loopability, and duration vs trending Reel",\n'
+        '  "dimension_scores": {\n'
+        '    "first_2s_hook_strength": 6.8,\n'
+        '    "cut_and_lyric_pacing": 6.5,\n'
+        '    "beat_sync_and_audio_mix": 7.0,\n'
+        '    "replay_loopability": 6.4,\n'
+        '    "optimal_trending_duration": 8.0\n'
+        "  },\n"
+        '  "issues": [],\n'
+        '  "code_edit_instructions": "concrete pacing/hook/loop/sync improvements needed"\n'
+        "}"
+    )
+
+
+def _evaluate_viral_retention_parity(
+    *,
+    trending_video_path: Path | str | None,
+    trending_video_meta: dict | None,
+    video_path: Path,
+    client_video: Any,
+    uploaded_reel: Any,
+    rendered_fallback_paths: list[Path],
+    out_frames_dir: Path,
+    gemini_api_key: str,
+    track_info: dict | None,
+    actual_dur: float,
+    motion_delta: float,
+    cut_count: int,
+    avg_shot_sec: float,
+    lyric_texts: list[str],
+    audio_lyric_check: dict,
+    target_score: float,
+    max_upload_bytes: int,
+    poll_timeout_sec: int,
+) -> dict[str, Any]:
+    """Independently score Viral/Retention Parity against a cached/trimmed <=20s trending Reel."""
+    from PIL import Image
+    from agents.utils import extract_json_object, gemini_model_candidates, make_gemini_client, upload_and_wait_gemini_file
+
+    t_meta = dict(trending_video_meta or {})
+    t_path = Path(trending_video_path) if trending_video_path else None
+    base: dict[str, Any] = {
+        "checked": False,
+        "available": bool(t_path and t_path.exists() and t_path.stat().st_size > 20_000),
+        "evaluation_mode": "unavailable",
+        "source_url": str(t_meta.get("url") or ""),
+        "source_slice_sec": 0.0,
+        "score": None,
+        "passed": False,
+        "matches_viral_benchmark": False,
+        "dimension_scores": {},
+        "notes": "",
+        "issues": [],
+        "code_edit_instructions": "",
+        "fallback_reason": "",
+        "source": "unavailable",
+    }
+    if not base["available"] or t_path is None:
+        base["notes"] = "No cached/trimmed trending Reel slice available yet (run daily viral_scout)."
+        return base
+    if not gemini_api_key:
+        base["notes"] = "GEMINI_API_KEY unset; viral/retention parity comparison skipped."
+        return base
+
+    parsed: dict[str, Any] | None = None
+    eval_mode = "unavailable"
+    eval_source = "unavailable"
+    slice_sec_used = 0.0
+    fallback_reason = ""
+    trending_slice_path: Path | None = None
+    uploaded_trending = None
+
+    # 1. Preferred: File API video-to-video (reusing uploaded_reel when already active).
+    if client_video is not None and uploaded_reel is not None:
+        trending_slice_path, t_slice_sec, t_slice_err = _prepare_reference_video_slice(
+            [str(t_path)],
+            out_frames_dir,
+            max_sec=REF_VIDEO_SLICE_MAX_SEC,
+            max_bytes=max_upload_bytes,
+            dest_name="trending_slice_20s.mp4",
+        )
+        if t_slice_err or trending_slice_path is None:
+            fallback_reason = f"trending_slice_unavailable: {t_slice_err}"
+        else:
+            try:
+                slice_sec_used = t_slice_sec
+                print(
+                    f"[critic] Uploading trending Reel slice to Gemini File API "
+                    f"({trending_slice_path.name} {trending_slice_path.stat().st_size / (1024 * 1024):.2f}MB)..."
+                )
+                uploaded_trending = upload_and_wait_gemini_file(
+                    client_video, trending_slice_path, poll_timeout_sec=poll_timeout_sec
+                )
+                prompt = _build_viral_retention_prompt(
+                    mode_header=(
+                        f"Watch BOTH videos end-to-end:\n"
+                        f"- TRENDING VIRAL REEL SLICE (<= {t_slice_sec:.0f}s benchmark found by viral_scout)\n"
+                        "- FULL RENDERED REEL (our output MP4 with audio)."
+                    ),
+                    track_info=track_info,
+                    trending_meta=t_meta,
+                    actual_dur=actual_dur,
+                    motion_delta=motion_delta,
+                    cut_count=cut_count,
+                    avg_shot_sec=avg_shot_sec,
+                    lyric_texts=lyric_texts,
+                    audio_lyric_check=audio_lyric_check,
+                    target_score=target_score,
+                )
+                contents: list[Any] = [
+                    prompt,
+                    f"TRENDING VIRAL REEL SLICE (<= {t_slice_sec:.0f}s retention benchmark):",
+                    uploaded_trending,
+                    "FULL RENDERED REEL (our complete output video with audio):",
+                    uploaded_reel,
+                ]
+                last_err: Exception | None = None
+                for model in gemini_model_candidates():
+                    try:
+                        resp = client_video.models.generate_content(model=model, contents=contents)
+                        parsed = extract_json_object(getattr(resp, "text", "") or "")
+                        eval_mode = "video_file_api"
+                        eval_source = f"gemini_video_retention:{model}"
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        last_err = exc
+                        print(f"[critic] Viral retention video model '{model}' failed: {exc}")
+                if parsed is None and last_err is not None:
+                    fallback_reason = f"{_is_retryable_or_fallback_upload_error(last_err)}: {last_err}"
+            except Exception as exc:  # noqa: BLE001
+                fallback_reason = f"{_is_retryable_or_fallback_upload_error(exc)}: {exc}"
+                print(f"[critic] Trending clip File API failed ({fallback_reason}); falling back to keyframes.")
+            finally:
+                _delete_gemini_file_safely(client_video, uploaded_trending)
+                if trending_slice_path is not None:
+                    trending_slice_path.unlink(missing_ok=True)
+    else:
+        fallback_reason = "no_active_reel_upload"
+
+    # 2. Fallback: Trending keyframes (hook/mid/loop) vs rendered keyframes + motion/cut/duration metrics.
+    if parsed is None:
+        t_dur = min(REF_VIDEO_SLICE_MAX_SEC, max(actual_dur, 12.0))
+        t_kfs = extract_rendered_keyframes(t_path, out_frames_dir / "trending_kfs", t_dur, count=3)
+        r_kfs = [Path(p) for p in rendered_fallback_paths if Path(p).exists()][:10]
+        if t_kfs and r_kfs:
+            try:
+                client_kf = make_gemini_client(gemini_api_key)
+                t_imgs = [Image.open(p).convert("RGB") for p in t_kfs]
+                r_imgs = [Image.open(p).convert("RGB") for p in r_kfs]
+                prompt = _build_viral_retention_prompt(
+                    mode_header=(
+                        f"Compare {len(t_imgs)} TRENDING REEL KEYFRAMES (hook/mid/loop) against "
+                        f"{len(r_imgs)} RENDERED KEYFRAMES across start/middle/end "
+                        f"(motion_delta={motion_delta}, scene_cuts={cut_count}, avg_shot_sec={avg_shot_sec:.2f}s)."
+                        + (f"\n(Trending File API fallback reason: {fallback_reason})" if fallback_reason else "")
+                    ),
+                    track_info=track_info,
+                    trending_meta=t_meta,
+                    actual_dur=actual_dur,
+                    motion_delta=motion_delta,
+                    cut_count=cut_count,
+                    avg_shot_sec=avg_shot_sec,
+                    lyric_texts=lyric_texts,
+                    audio_lyric_check=audio_lyric_check,
+                    target_score=target_score,
+                )
+                contents = [prompt]
+                for i, img in enumerate(t_imgs, start=1):
+                    contents.append(f"TRENDING REEL KEYFRAME {i}/{len(t_imgs)} (viral/retention benchmark):")
+                    contents.append(img)
+                for i, img in enumerate(r_imgs, start=1):
+                    contents.append(f"RENDERED KEYFRAME {i}/{len(r_imgs)} (our generated Reel):")
+                    contents.append(img)
+                for model in gemini_model_candidates():
+                    try:
+                        resp = client_kf.models.generate_content(model=model, contents=contents)
+                        parsed = extract_json_object(getattr(resp, "text", "") or "")
+                        eval_mode = "dense_keyframes_fallback"
+                        eval_source = f"gemini_vision_retention:{model}"
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[critic] Viral retention keyframe model '{model}' failed: {exc}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[critic] Viral retention keyframe fallback skipped: {exc}")
+
+    if parsed is None:
+        base["fallback_reason"] = fallback_reason or "retention_eval_failed"
+        base["notes"] = f"Viral/retention comparison could not complete ({base['fallback_reason']})."
+        return base
+
+    expected_keys = (
+        "first_2s_hook_strength",
+        "cut_and_lyric_pacing",
+        "beat_sync_and_audio_mix",
+        "replay_loopability",
+        "optimal_trending_duration",
+    )
+    raw_dims = parsed.get("dimension_scores") or {}
+    vdims: dict[str, float] = {}
+    for k in expected_keys:
+        if k in raw_dims:
+            vdims[k] = round(clamp(float(raw_dims[k]), 0.0, 10.0), 1)
+    v_score = round(sum(vdims.values()) / len(vdims), 1) if vdims else 0.0
+    if audio_lyric_check.get("failed"):
+        v_score = min(v_score, float(audio_lyric_check.get("score_cap") or 7.0))
+    matches = (parsed.get("matches_viral_benchmark") is True) and (not audio_lyric_check.get("failed"))
+    passed = matches and v_score >= target_score
+    return {
+        "checked": True,
+        "available": True,
+        "evaluation_mode": eval_mode,
+        "source_url": str(t_meta.get("url") or ""),
+        "source_slice_sec": slice_sec_used if eval_mode == "video_file_api" else 0.0,
+        "score": v_score,
+        "passed": passed,
+        "matches_viral_benchmark": matches,
+        "dimension_scores": vdims,
+        "notes": str(parsed.get("viral_parity_notes") or "").strip(),
+        "issues": [str(x) for x in (parsed.get("issues") or []) if x],
+        "code_edit_instructions": str(parsed.get("code_edit_instructions") or "").strip(),
+        "fallback_reason": fallback_reason,
+        "source": eval_source,
+    }
 
 
 def _is_retryable_or_fallback_upload_error(exc: Exception) -> str:
@@ -962,6 +1223,8 @@ def run_vision_critic(
     target_score: float = 9.3,
     track_info: dict | None = None,
     reference_videos: list[str] | None = None,
+    trending_video_path: Path | str | None = None,
+    trending_video_meta: dict | None = None,
 ) -> dict:
     """Real multimodal Video & Vision Critic evaluating overall video via Gemini File API (with dense 8-12 keyframe fallback)."""
     import os
@@ -1130,6 +1393,7 @@ def run_vision_critic(
     verdict_source = ""
     selected_ref_paths: list[Path] = []
     selected_render_paths: list[Path] = []
+    viral_retention_parity: dict[str, Any] | None = None
 
     # 2a. Primary: Overall Video Evaluation via Gemini File API (full rendered reel.mp4 + <=20s trimmed reference MP4 slice)
     if gemini_api_key and video_path.exists() and reference_videos:
@@ -1205,6 +1469,29 @@ def run_vision_critic(
                             print(f"[critic] Video model '{model}' failed: {exc}")
                     if parsed_verdict is None and last_model_err is not None:
                         video_fallback_reason = f"{_is_retryable_or_fallback_upload_error(last_model_err)}: {last_model_err}"
+
+                    # Separate Viral/Retention Parity call reusing uploaded_reel so Style & Viral never overwrite each other.
+                    if trending_video_path:
+                        viral_retention_parity = _evaluate_viral_retention_parity(
+                            trending_video_path=trending_video_path,
+                            trending_video_meta=trending_video_meta,
+                            video_path=video_path,
+                            client_video=client,
+                            uploaded_reel=uploaded_reel,
+                            rendered_fallback_paths=reel_frames,
+                            out_frames_dir=out_frames_dir,
+                            gemini_api_key=gemini_api_key,
+                            track_info=track_info,
+                            actual_dur=actual_dur,
+                            motion_delta=motion_delta,
+                            cut_count=cut_count,
+                            avg_shot_sec=avg_shot_sec,
+                            lyric_texts=lyric_texts,
+                            audio_lyric_check=audio_lyric_check,
+                            target_score=target_score,
+                            max_upload_bytes=max_upload_bytes,
+                            poll_timeout_sec=poll_timeout_sec,
+                        )
                 except Exception as exc:  # noqa: BLE001
                     video_fallback_reason = f"{_is_retryable_or_fallback_upload_error(exc)}: {exc}"
                     print(f"[critic] Video File API upload/processing failed ({video_fallback_reason}); falling back to denser keyframes + motion metrics.")
@@ -1293,6 +1580,29 @@ def run_vision_critic(
                         print(f"[critic] Vision model '{model}' failed: {exc}")
             except Exception as exc:  # noqa: BLE001
                 print(f"[critic] Gemini Vision critic skipped ({exc}); using deterministic checks.")
+
+    # 2c. Ensure separate Viral/Retention Parity runs (keyframe fallback if File API session didn't cover it)
+    if viral_retention_parity is None:
+        viral_retention_parity = _evaluate_viral_retention_parity(
+            trending_video_path=trending_video_path,
+            trending_video_meta=trending_video_meta,
+            video_path=video_path,
+            client_video=None,
+            uploaded_reel=None,
+            rendered_fallback_paths=selected_render_paths or reel_frames,
+            out_frames_dir=out_frames_dir,
+            gemini_api_key=gemini_api_key,
+            track_info=track_info,
+            actual_dur=actual_dur,
+            motion_delta=motion_delta,
+            cut_count=cut_count,
+            avg_shot_sec=avg_shot_sec,
+            lyric_texts=lyric_texts,
+            audio_lyric_check=audio_lyric_check,
+            target_score=target_score,
+            max_upload_bytes=max_upload_bytes,
+            poll_timeout_sec=poll_timeout_sec,
+        )
 
     # 3. Unified verdict scoring & hard-fail enforcement (applies identically to video mode & dense fallback)
     if parsed_verdict is not None:
@@ -1426,11 +1736,82 @@ def run_vision_critic(
         penalties.append("BLIND_PARITY_UNAVAILABLE")
         issues.append(msg)
 
+    # Keep Style Parity (vs. Drive reference) and Viral/Retention Parity (vs. trending Reel) strictly separate
+    # so neither score overwrites the other.
+    style_dims = {
+        "framing_full_9_16": det_dims["framing_full_9_16"],
+        "editorial_collage_layering": det_dims["editorial_collage_layering"],
+        "mixed_font_typography_and_depth": det_dims["mixed_font_typography_and_depth"],
+        "color_grading_and_outro_polish": det_dims["color_grading_and_outro_polish"],
+    }
+    style_parity_score = score
+    style_caps: list[float] = []
+    if flat_broll_flagged:
+        style_caps.append(6.5)
+    if static_subtitles_flagged:
+        style_caps.append(6.8)
+    if (has_collage_layering is False or has_mixed_font_typo is False) and not (flat_broll_flagged or static_subtitles_flagged):
+        style_caps.append(7.5)
+    if not selected_ref_paths and not video_evaluation_used and gemini_api_key:
+        style_caps.append(7.5)
+    if style_caps:
+        style_parity_score = min(style_parity_score, min(style_caps))
+
+    reference_parity_used = video_evaluation_used or image_to_image_used
+    style_parity_passed = (
+        (ref_videos_synthesized >= 1)
+        and reference_parity_used
+        and blind_parity_checked
+        and (not flat_broll_flagged)
+        and (not static_subtitles_flagged)
+        and (has_collage_layering is not False)
+        and (has_mixed_font_typo is not False)
+        and (style_parity_score >= target_score)
+        and (indistinguishable_from_reference is True)
+    )
+    style_parity = {
+        "checked": bool(blind_parity_checked),
+        "evaluation_mode": evaluation_mode,
+        "source_slice_sec": ref_slice_sec if video_evaluation_used else 0.0,
+        "score": style_parity_score,
+        "passed": style_parity_passed,
+        "indistinguishable_from_reference": bool(indistinguishable_from_reference and style_parity_passed),
+        "dimension_scores": style_dims,
+        "notes": str((parsed_verdict or {}).get("blind_parity_notes") or summary).strip(),
+        "source": source,
+    }
+
+    viral_checked = bool(viral_retention_parity.get("checked"))
+    viral_score: float | None = viral_retention_parity.get("score")
+    viral_passed = bool(viral_retention_parity.get("passed"))
+    if viral_checked and not viral_passed:
+        v_note = str(viral_retention_parity.get("notes") or f"viral_retention_score={viral_score}/10 < {target_score}").strip()
+        msg = f"Viral/Retention Parity FAILED: {v_note}"
+        hard_failures.append(msg)
+        penalties.append("VIRAL_RETENTION_PARITY_FAILED")
+        issues.append(msg)
+        issues.extend(str(x) for x in (viral_retention_parity.get("issues") or []) if x)
+        if viral_retention_parity.get("code_edit_instructions"):
+            code_edit_instructions = " ".join(
+                x for x in (code_edit_instructions, str(viral_retention_parity["code_edit_instructions"])) if x.strip()
+            ).strip()
+        needs_code_edit = True
+        for tf in ("remotion/src/LyricReel.tsx", "agents/trend_scout.py"):
+            if tf not in target_files:
+                target_files.append(tf)
+        indistinguishable_from_reference = False
+
+    # Composite gate score balances both when both were evaluated; never mutates style_parity["score"] or viral_retention_parity["score"].
+    if viral_checked and viral_score is not None:
+        score = round(0.5 * style_parity_score + 0.5 * float(viral_score), 1)
+    else:
+        score = style_parity_score
+
     if hard_failures:
         non_parity_failures = [
             f
             for f in hard_failures
-            if not f.startswith(("Blind Parity Check", "No real reference videos"))
+            if not f.startswith(("Blind Parity Check", "Viral/Retention Parity", "No real reference videos"))
         ]
         if non_parity_failures:
             score = min(score, 8.1)
@@ -1443,11 +1824,15 @@ def run_vision_critic(
         score = min(score, min(score_caps))
         indistinguishable_from_reference = False
 
-    reference_parity_used = video_evaluation_used or image_to_image_used
-    all_dims_ok = (target_score < 10.0) or all(v >= 10.0 for v in det_dims.values())
+    all_dims_ok = (target_score < 10.0) or (
+        all(v >= 10.0 for v in det_dims.values())
+        and ((not viral_checked) or all(v >= 10.0 for v in (viral_retention_parity.get("dimension_scores") or {}).values()))
+    )
     approved = (
         (ref_videos_synthesized >= 1)
         and reference_parity_used
+        and style_parity_passed
+        and ((not viral_checked) or viral_passed)
         and (not audio_lyric_check.get("failed"))
         and (not flat_broll_flagged)
         and (not static_subtitles_flagged)
@@ -1461,6 +1846,24 @@ def run_vision_critic(
         "real_references_synthesized": {
             "passed": ref_videos_synthesized >= 1,
             "detail": f"reference_videos_synthesized={ref_videos_synthesized} (need >= 1)",
+        },
+        "style_parity": {
+            "passed": style_parity_passed,
+            "detail": (
+                f"score={style_parity_score}/10, mode={evaluation_mode}, "
+                f"flat_broll={flat_broll_flagged}, static_subtitles={static_subtitles_flagged}"
+            ),
+        },
+        "viral_retention_parity": {
+            "passed": viral_passed,
+            "detail": (
+                f"score={viral_score}/10, mode={viral_retention_parity.get('evaluation_mode')}, "
+                f"matches={viral_retention_parity.get('matches_viral_benchmark')}, "
+                f"url={viral_retention_parity.get('source_url') or 'cached'}"
+                if viral_checked
+                else str(viral_retention_parity.get("notes") or "no cached trending Reel slice")
+            ),
+            "advisory": not viral_checked,
         },
         "video_evaluation_mode": {
             "passed": video_evaluation_used or image_to_image_used,
@@ -1545,7 +1948,8 @@ def run_vision_critic(
     }
 
     print(
-        f"[critic] Vision attempt {attempt}: score={score}/10 (target>={target_score}) "
+        f"[critic] Vision attempt {attempt}: score={score}/10 (style={style_parity_score}/10, "
+        f"viral={f'{viral_score}/10' if viral_score is not None else 'n/a'}, target>={target_score}) "
         f"mode={evaluation_mode} refs={ref_videos_synthesized} video_eval={video_evaluation_used} i2i={image_to_image_used} "
         f"flat_broll={flat_broll_flagged} audio_lyric_ok={audio_lyric_check.get('verified')} "
         f"blind_parity={indistinguishable_from_reference} approved={approved} failures={len(hard_failures)} source={source}"
@@ -1553,6 +1957,10 @@ def run_vision_critic(
     return {
         "attempt": attempt,
         "score": score,
+        "style_parity_score": style_parity_score,
+        "viral_retention_score": viral_score,
+        "style_parity": style_parity,
+        "viral_retention_parity": viral_retention_parity,
         "target_score": target_score,
         "approved": approved,
         "evaluation_mode": evaluation_mode,
@@ -1775,13 +2183,28 @@ def format_critic_report(
         lines.append("Status: PENDING (not rendered yet)")
     else:
         lines.append(f"Final Vision Score: {post_render.get('score')}/10 ({post_render.get('source')})")
+        sp = post_render.get("style_parity") or {}
+        vp = post_render.get("viral_retention_parity") or {}
+        lines.append(
+            f"Style Parity (vs. Drive reference slice): {sp.get('score', post_render.get('style_parity_score', 'n/a'))}/10 "
+            f"(passed={sp.get('passed')}, mode={sp.get('evaluation_mode', post_render.get('evaluation_mode'))})"
+        )
+        if vp.get("checked"):
+            lines.append(
+                f"Viral/Retention Parity (vs. trending Reel slice): {vp.get('score')}/10 "
+                f"(passed={vp.get('passed')}, mode={vp.get('evaluation_mode')}, url={vp.get('source_url') or 'cached'})"
+            )
+            for vk, vv in (vp.get("dimension_scores") or {}).items():
+                lines.append(f"  - [viral] {vk}: {vv}/10")
+        else:
+            lines.append(f"Viral/Retention Parity (vs. trending Reel slice): n/a ({vp.get('notes') or 'no cached trending Reel slice'})")
         lines.append(f"Reference Videos Synthesized: {post_render.get('reference_videos_synthesized', 'n/a')} (need >= 1)")
         lines.append(f"Blind Parity (indistinguishable_from_reference): {post_render.get('indistinguishable_from_reference')}")
         lines.append(f"Final Approved: {post_render.get('approved')}")
         vdims = post_render.get("dimension_scores") or {}
         if vdims:
             for k, v in vdims.items():
-                lines.append(f"  - {k}: {v}/10")
+                lines.append(f"  - [style] {k}: {v}/10")
         if post_render.get("penalties"):
             lines.append(f"Penalties: {post_render['penalties']}")
         lines.append("Checks:")

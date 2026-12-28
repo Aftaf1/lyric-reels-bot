@@ -233,6 +233,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T16:13:42.214687+00:00",
+      "run_mode": "manual",
+      "song_title": "Excuses",
+      "artist": "AP Dhillon, Gurinder Gill",
+      "song_key": "excuses::ap dhillon gurinder gill",
+      "language": "Punjabi",
+      "archetype_id": "midnight_blue_velvet_cinema",
+      "original_concept": "A solitary late-night drive through rain-slicked highway tunnels where neon amber streetlights smear across the car window glass, mirroring the heavy, unresolved quiet of heartbreak.",
+      "palette_primary": "#1A2230",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.7,
+      "vision_score": 8.1,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

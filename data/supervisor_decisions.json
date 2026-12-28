@@ -5,7 +5,7 @@
     "max_vision_retries": 2
   },
   "last_bottleneck_category": "reference_sync_missing",
-  "consecutive_bottleneck_count": 4,
+  "consecutive_bottleneck_count": 5,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -226,7 +226,62 @@
         "Parameter Policy: No parameter tweaks proposed; render and critic settings are optimal and cannot solve missing external data.",
         "Immediate Action: Upload >=1 reference MP4 to assets/references/ or configure REF_DRIVE_FOLDER_URL."
       ]
+    },
+    {
+      "timestamp": "2026-12-28T16:13:42.213114+00:00",
+      "run_mode": "manual",
+      "model_used": "deterministic_fallback",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "blocked (0 refs baseline)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "blocked (8.1, 0 refs)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 9.2,
+        "curr_vision_score": 8.1,
+        "vision_delta": -1.1,
+        "avg_recent_vision_score": 9.32,
+        "avg_recent_plan_score": 8.68,
+        "curr_plan_score": 8.7,
+        "trend_direction": "regressing",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "reference_synthesizer",
+      "bottleneck_category": "reference_sync_missing",
+      "bottleneck_severity": "critical",
+      "consecutive_bottleneck_count": 5,
+      "runs_since_last_edit": null,
+      "cooldown_active": false,
+      "reasoning": "reference_videos_synthesized=0 (baseline mode blocks finalization and publishing).",
+      "recommended_human_action": "Add >=1 real .mp4 to assets/references/ or configure REF_DRIVE_FOLDER_URL.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "streak=5, no safe non-locked edit applicable",
+      "vision_score_at_decision": 8.1,
+      "hard_failures_at_decision": 3,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "- **1. Health:** `NEEDS_REVIEW — Upload Blocked` | Vision `8.1/10` (trend `-1.1`, regressing), Plan `8.7/10`, Refs `0`",
+        "- **2. Agents:** scout=`skipped (non-daily)`, refs=`blocked (0 refs baseline)`, planner=`ok (8.7)`, renderer=`ok (cloudflare_flux)`, critic=`blocked (8.1, 0 refs)`",
+        "- **3. Bottleneck:** `[reference_synthesizer]` `reference_sync_missing` (streak `5`, critical) — reference_videos_synthesized=0 (baseline mode blocks finalization and publishing).",
+        "- **4. Action:** Diagnosed only (no auto-edit; streak=5, no safe non-locked edit applicable; model=`deterministic_fallback`)",
+        "- **5. Next Step:** Add >=1 real .mp4 to assets/references/ or configure REF_DRIVE_FOLDER_URL."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T14:57:12.183462+00:00"
+  "last_run_utc": "2026-12-28T16:13:42.213114+00:00"
 }

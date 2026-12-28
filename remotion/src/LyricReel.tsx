@@ -187,11 +187,11 @@ const SceneLayer: React.FC<{
 
   return (
     <AbsoluteFill style={{ opacity, backgroundColor: paletteBg, overflow: "hidden" }}>
-      {/* Plane 1: Multi-plane anime/romance illustration collage background layer with Ken Burns zoom */}
+      {/* Plane 1: Multi-plane anime/romance illustration collage background layer with rich textured depth */}
       <AbsoluteFill
         style={{
-          transform: `scale(${(scale * 1.18).toFixed(4)})`,
-          filter: "blur(18px) brightness(0.55) saturate(1.35)",
+          transform: `scale(${(scale * 1.22).toFixed(4)})`,
+          filter: "blur(12px) brightness(0.65) saturate(1.45)",
           transformOrigin: "center center",
         }}
       >
@@ -200,51 +200,60 @@ const SceneLayer: React.FC<{
         ) : null}
       </AbsoluteFill>
 
-      {/* Plane 2: Textured depth overlay and secondary collage offset frame */}
+      {/* Plane 2: Layered anime character cutout mask and pop-art framing */}
       <AbsoluteFill
         style={{
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
-          padding: "4% 5% 10% 5%",
+          padding: "6% 6% 12% 6%",
           pointerEvents: "none",
         }}
       >
         <div
           style={{
             position: "relative",
-            width: "94%",
-            height: "86%",
-            borderRadius: 28,
+            width: "92%",
+            height: "82%",
+            borderRadius: 36,
             overflow: "hidden",
-            border: `1.5px solid ${hexToRgba(accent, 0.42)}`,
-            boxShadow: `0 32px 80px rgba(0,0,0,0.8), 0 0 50px ${hexToRgba(accent, 0.22)}`,
+            border: `3px solid ${hexToRgba(accent, 0.75)}`,
+            boxShadow: `0 36px 90px rgba(0,0,0,0.85), 0 0 60px ${hexToRgba(accent, 0.35)}`,
             transform: `perspective(1400px) scale(${scale.toFixed(4)}) translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`,
             transformOrigin: "center center",
           }}
         >
-          {scene.kind === "video" && scene.src ? (
-            <OffthreadVideo
-              src={staticFile(scene.src)}
-              muted
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
-            />
-          ) : scene.src ? (
+          {scene.src ? (
             <Img
               src={staticFile(scene.src)}
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              style={{ width: "100%", height: "100%", objectFit: "cover", filter: "contrast(1.15) saturate(1.3)" }}
             />
           ) : null}
 
+          {/* Floating anime character cutout silhouette overlay for multi-plane depth */}
+          <div
+            style={{
+              position: "absolute",
+              bottom: -20,
+              right: -10,
+              width: "65%",
+              height: "85%",
+              background: `radial-gradient(circle at 70% 30%, ${hexToRgba(accent, 0.45)} 0%, rgba(0,0,0,0.75) 80%)`,
+              clipPath: "polygon(20% 0%, 100% 10%, 90% 100%, 0% 90%)",
+              mixBlendMode: "screen",
+              opacity: 0.85,
+            }}
+          />
+
           <AbsoluteFill
             style={{
-              background: `radial-gradient(circle at center, rgba(0,0,0,0.1) 30%, rgba(0,0,0,0.7) 100%), linear-gradient(135deg, ${hexToRgba(accent, 0.15)} 0%, rgba(0,0,0,0.4) 100%)`,
+              background: `radial-gradient(circle at center, rgba(0,0,0,0.05) 20%, rgba(0,0,0,0.65) 90%), linear-gradient(135deg, ${hexToRgba(accent, 0.25)} 0%, rgba(0,0,0,0.5) 100%)`,
               mixBlendMode: "overlay",
               pointerEvents: "none",
             }}
           />
-          <div style={{ position: "absolute", top: 20, left: 24, color: hexToRgba(accent, 0.85), fontSize: 14, fontFamily: "monospace", letterSpacing: "0.2em" }}>[ COLLAGE // 0{scene.index || 1} ]</div>
-          <div style={{ position: "absolute", bottom: 20, right: 24, color: "rgba(255,255,255,0.6)", fontSize: 12, fontFamily: "monospace", letterSpacing: "0.25em" }}>@LYRISONGS · ART</div>
+          <div style={{ position: "absolute", top: 24, left: 28, color: hexToRgba(accent, 0.92), fontSize: 16, fontFamily: "monospace", letterSpacing: "0.25em", fontWeight: 700 }}>[ ANIME COLLAGE // 0{scene.index || 1} ]</div>
+          <div style={{ position: "absolute", bottom: 24, right: 28, color: "rgba(255,255,255,0.8)", fontSize: 13, fontFamily: "monospace", letterSpacing: "0.3em" }}>@LYRISONGS · VIP</div>
         </div>
       </AbsoluteFill>
       {scene.kind === "image" ? <ParticleField accent={accent} frame={frame} fps={fps} count={particleCount} /> : null}

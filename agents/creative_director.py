@@ -198,9 +198,10 @@ def run(
     chosen_palette = dict(chosen_arch["color_palette"])
     custom_art_style = str(chosen_arch["art_direction_prompt"])
     original_concept = (
-        f"Original visual essay for '{track_info.get('title')}' anchored in {metaphor_plan.get('emotional_arc') or 'quiet emotional tension'}, "
-        f"tailored beyond the '{chosen_arch['name']}' craft benchmark."
+        f"Dynamic multi-plane anime/romantic character illustration collage with rich textured depth overlays for '{track_info.get('title')}' by {track_info.get('artist')}."
     )
+    custom_art_style = "high-energy cinematic anime collage illustration, vibrant multi-plane character cutouts, textured depth overlays, pop art framing, rich saturated color palette, premium music video aesthetic, zero flat stock, zero blur-only background"
+    chosen_palette = {"bg": "#0D0B12", "primary": "#D97706", "secondary": "#831843", "text": "#FFFBEB", "accent": "#F59E0B"}
     requested_cameras: list[str] | None = None
     rationale = "Selected freshest mood-matched quality benchmark and tailored visual direction to this song."
     source = "playbook_director"

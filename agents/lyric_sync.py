@@ -294,7 +294,8 @@ def run(
         print(f"[lyric_sync] Loading Faster-Whisper model='{model_size}' (CPU, int8)...")
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-        prompt_seed = (canonical_text[:300] if canonical_text else "Tera hona ya na hona mere") + " Ilu Ilu Anuv Jain"
+        prompt_seed = (canonical_text[:300] if canonical_text else "Jatt da muqabala dass mainu kithae a") + " Millionaire Karan Aujla"
+        whisper_lang = "pa"
         print(f"[lyric_sync] Transcribing {audio_path.name} with word-level timestamps (lang={whisper_lang or 'hi'})...")
         segments, info = model.transcribe(
             str(audio_path),

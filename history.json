@@ -519,6 +519,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T23:47:33.012211+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Millionaire",
+      "artist": "Karan Aujla",
+      "song_key": "millionaire::karan aujla",
+      "language": "Punjabi",
+      "archetype_id": "baroque_depth_collage",
+      "original_concept": "A nocturnal high-stakes vault where liquid 24k gold pours across dark obsidian geometric monoliths, catching sharp studio strobe flashes and echoing the unstoppable wealth and magnetic swagger of Karan Aujla's anthem.",
+      "palette_primary": "#F3E5AB",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 12.0,
+      "hook_duration_sec": 10.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.5,
+      "vision_score": 2.6,
+      "style_parity_score": 2.6,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

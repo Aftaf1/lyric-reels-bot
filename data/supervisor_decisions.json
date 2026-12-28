@@ -2,10 +2,10 @@
   "version": 1,
   "retry_limits": {
     "max_critic_retries": 2,
-    "max_vision_retries": 4
+    "max_vision_retries": 2
   },
-  "last_bottleneck_category": "vision_editorial_collage_layering",
-  "consecutive_bottleneck_count": 7,
+  "last_bottleneck_category": "vision_lyric_accuracy_clarity",
+  "consecutive_bottleneck_count": 1,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -1790,17 +1790,75 @@
       "validation_note": "py_compile + locked-guard invariants passed",
       "vision_score_at_decision": 6.1,
       "hard_failures_at_decision": 2,
-      "evaluated": false,
-      "reverted": false,
-      "outcome": "pending_next_run",
+      "evaluated": true,
+      "reverted": true,
+      "outcome": "reverted_regression",
       "executive_summary_5lines": [
         "Pipeline remains blocked from publishing with vision score at 6.1/10 against the 9.3 gate threshold.",
         "Editorial collage layering (4.0/10) is the sole bottleneck, triggering style layering and parity penalties.",
         "Self-code repair showed steep positive momentum (0.1 -> 4.1 -> 6.1) across all 3 allocated retry attempts.",
         "With cooldown expired (4 runs elapsed), max_vision_retries is increased to 4 and ken_burns_zoom boosted to 1.18 to aid visual dynamism.",
         "Action: Ingest layered cutout/collage art into assets/ to decisively surpass the reference parity benchmark."
+      ],
+      "evaluated_at_utc": "2026-12-28T23:47:31.106310+00:00",
+      "next_run_vision_score": 2.6,
+      "revert_reason": "Regressed from 6.1 -> 2.6 (hard_failures 2 -> 5); restored ['data/master_playbook.json', 'data/supervisor_decisions.json:retry_limits']."
+    },
+    {
+      "timestamp": "2026-12-28T23:47:33.008405+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.5)",
+        "renderer": "degraded (procedural art)",
+        "vision_critic": "below_gate (2.6, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 6.1,
+        "curr_vision_score": 2.6,
+        "vision_delta": -3.5,
+        "avg_recent_vision_score": 4.2,
+        "avg_recent_plan_score": 8.66,
+        "curr_plan_score": 8.5,
+        "trend_direction": "regressing",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_lyric_accuracy_clarity",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": 1,
+      "cooldown_active": true,
+      "reasoning": "The pipeline is currently in a cooldown state (`cooldown_active: true` and `consecutive_bottleneck_count: 1`), meaning parameter adjustments are blocked under rule constraints to prevent overfitting. Root cause stems from phonetic lyric synchronization mismatch and renderer collage layer failures.",
+      "recommended_human_action": "Improve lyric_accuracy_clarity via assets/clips or review comparison_sheet.jpg.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "reverted_previous",
+      "validation_note": "reverted prior regression",
+      "vision_score_at_decision": 2.6,
+      "hard_failures_at_decision": 5,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "reverted_previous",
+      "executive_summary_5lines": [
+        "Run mode is active in bootcamp with gate status currently blocking uploads at 2.6/10.",
+        "Vision critic flagged severe lyric accuracy mismatch and missing editorial collage layering.",
+        "Cooldown is active and consecutive bottleneck count is 1, prohibiting parameter edits this cycle.",
+        "Self-coder has attempted script and Remotion patches to resolve transcription and layout errors.",
+        "System will observe current iteration and await stabilization before proposing further config tweaks."
       ]
     }
   ],
-  "last_run_utc": "2026-12-28T23:09:08.119907+00:00"
+  "last_run_utc": "2026-12-28T23:47:33.008405+00:00"
 }

@@ -4,8 +4,8 @@
     "max_critic_retries": 2,
     "max_vision_retries": 2
   },
-  "last_bottleneck_category": "reference_sync_missing",
-  "consecutive_bottleneck_count": 5,
+  "last_bottleneck_category": "none_healthy",
+  "consecutive_bottleneck_count": 1,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -281,7 +281,62 @@
         "- **4. Action:** Diagnosed only (no auto-edit; streak=5, no safe non-locked edit applicable; model=`deterministic_fallback`)",
         "- **5. Next Step:** Add >=1 real .mp4 to assets/references/ or configure REF_DRIVE_FOLDER_URL."
       ]
+    },
+    {
+      "timestamp": "2026-12-28T16:31:38.588658+00:00",
+      "run_mode": "manual",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.6)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "passed (9.5, parity=true)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 8.1,
+        "curr_vision_score": 9.5,
+        "vision_delta": 1.4,
+        "avg_recent_vision_score": 9.2,
+        "avg_recent_plan_score": 8.67,
+        "curr_plan_score": 8.6,
+        "trend_direction": "improving",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "none",
+      "bottleneck_category": "none_healthy",
+      "bottleneck_severity": "low",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": null,
+      "cooldown_active": false,
+      "reasoning": "The pipeline is performing exceptionally well with a 9.5 vision score, surpassing the target threshold of 9.3. Since the consecutive bottleneck count is 1 (below the threshold of 2), no parameter adjustments are required at this time.",
+      "recommended_human_action": "Maintain routine monitoring and ensure manual approvals align with current production quality.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "hard guards locked",
+      "vision_score_at_decision": 9.5,
+      "hard_failures_at_decision": 0,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Pipeline execution completed successfully with an elite vision score of 9.5 and verified blind parity.",
+        "Reference synthesizer remains healthy with 11 synthesized references guiding high-fidelity aesthetic outputs.",
+        "Vision critic confirmed zero hard failures and top-tier dimensional scoring across framing, typography, and motion pacing.",
+        "Consecutive bottleneck count remains at 1, keeping parameter tweaks locked per strict stability rules.",
+        "System is operating at peak efficiency awaiting human review clearance for final asset upload."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T16:13:42.213114+00:00"
+  "last_run_utc": "2026-12-28T16:31:38.588658+00:00"
 }

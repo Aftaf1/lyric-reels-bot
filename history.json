@@ -255,6 +255,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T16:31:38.590185+00:00",
+      "run_mode": "manual",
+      "song_title": "O Maahi",
+      "artist": "Pritam, Arijit Singh",
+      "song_key": "o maahi::pritam arijit singh",
+      "language": "Hindi",
+      "archetype_id": "dark_academia_gothic_frames",
+      "original_concept": "A haunting nocturnal study table where a flickering oil lamp casts long, restless shadows over scattered ink-stained letters, dissolving progressively into an open-air twilight horizon heavy with unvoiced grief.",
+      "palette_primary": "#E6EDF3",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.6,
+      "vision_score": 9.5,
+      "blind_parity": true,
+      "approved": true,
+      "post_render_passed": true,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

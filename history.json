@@ -79,6 +79,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "FINALIZED — Reference Parity Reached (Upload Error)"
+    },
+    {
+      "timestamp": "2026-12-28T09:43:57.424772+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Aasa Kooda",
+      "artist": "Sai Abhyankkar, Think Indie",
+      "song_key": "aasa kooda::sai abhyankkar think indie",
+      "language": "Tamil",
+      "archetype_id": "celestial_dreamscape_waveform",
+      "original_concept": "A soft-focus sensory journey beginning with dew-kissed jasmine petals catching early morning sunbeams, transitioning into gentle rhythmic ripples across a vintage brass mirror, and dissolving into an amber twilight room filled with drifting marigold dust.",
+      "palette_primary": "#FFF4E6",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.7,
+      "vision_score": 9.2,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

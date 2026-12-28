@@ -5,7 +5,7 @@
     "max_vision_retries": 2
   },
   "last_bottleneck_category": "reference_sync_missing",
-  "consecutive_bottleneck_count": 3,
+  "consecutive_bottleneck_count": 4,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -171,7 +171,62 @@
         "- **4. Action:** Diagnosed only (no auto-edit; streak=3, no safe non-locked edit applicable; model=`deterministic_fallback`)",
         "- **5. Next Step:** Add >=1 real .mp4 to assets/references/ or configure REF_DRIVE_FOLDER_URL."
       ]
+    },
+    {
+      "timestamp": "2026-12-28T14:57:12.183462+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.8-flash",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "blocked (0 refs baseline)",
+        "planner": "ok (8.5)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "blocked (9.2, 0 refs)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 9.2,
+        "curr_vision_score": 9.2,
+        "vision_delta": 0.0,
+        "avg_recent_vision_score": 9.34,
+        "avg_recent_plan_score": 8.7,
+        "curr_plan_score": 8.5,
+        "trend_direction": "flat",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "reference_synthesizer",
+      "bottleneck_category": "reference_sync_missing",
+      "bottleneck_severity": "critical",
+      "consecutive_bottleneck_count": 4,
+      "runs_since_last_edit": null,
+      "cooldown_active": false,
+      "reasoning": "The visual generation stack is performing well at 9.2 polish, but the pipeline is completely blocked from finalization due to zero ingested reference benchmarks. No hyperparameter adjustment can substitute for real ground-truth reference videos required to exit baseline mode.",
+      "recommended_human_action": "Add >=1 real .mp4 to assets/references/ or configure REF_DRIVE_FOLDER_URL.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "streak=4, no safe non-locked edit applicable",
+      "vision_score_at_decision": 9.2,
+      "hard_failures_at_decision": 1,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Bottleneck Agent: reference_synthesizer (critical hard gate blocking all approvals).",
+        "Root Cause: Zero benchmark videos synthesized (reference_videos_synthesized=0), pausing bootcamp runs.",
+        "Pipeline Quality: Renderer and planner output remains high (9.2 vision score, 8.5 plan score).",
+        "Parameter Policy: No parameter tweaks proposed; render and critic settings are optimal and cannot solve missing external data.",
+        "Immediate Action: Upload >=1 reference MP4 to assets/references/ or configure REF_DRIVE_FOLDER_URL."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T14:00:20.739539+00:00"
+  "last_run_utc": "2026-12-28T14:57:12.183462+00:00"
 }

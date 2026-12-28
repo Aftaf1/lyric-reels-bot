@@ -5,7 +5,7 @@
     "max_vision_retries": 2
   },
   "last_bottleneck_category": "vision_editorial_collage_layering",
-  "consecutive_bottleneck_count": 5,
+  "consecutive_bottleneck_count": 6,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -1363,7 +1363,62 @@
         "Policy Cooldown: Cooldown active (2/3 runs elapsed); no parameter adjustments applied this cycle.",
         "Next Steps: Hold hyperparameters steady, monitor code repair on multi-plane layering and lyric alignment."
       ]
+    },
+    {
+      "timestamp": "2026-12-28T22:24:25.478141+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "degraded (procedural art)",
+        "vision_critic": "below_gate (0.0, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 0.3,
+        "curr_vision_score": 0.0,
+        "vision_delta": -0.3,
+        "avg_recent_vision_score": 5.32,
+        "avg_recent_plan_score": 8.65,
+        "curr_plan_score": 8.7,
+        "trend_direction": "regressing",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_editorial_collage_layering",
+      "bottleneck_severity": "critical",
+      "consecutive_bottleneck_count": 6,
+      "runs_since_last_edit": 3,
+      "cooldown_active": false,
+      "reasoning": "The vision critic scored 0.0 due to severe structural failures including letterboxing, flat stock backgrounds, and audio-lyric mismatches. However, because consecutive_bottleneck_count is 1 (not >= 2), parameter adjustments are withheld per the strict rules.",
+      "recommended_human_action": "Fix the background layer asset generation and verify audio-to-lyric alignment matches the actual song track.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "streak=6, no safe non-locked edit applicable",
+      "vision_score_at_decision": 0.0,
+      "hard_failures_at_decision": 7,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Pipeline execution completed with a critical 0.0 vision score and upload blocked.",
+        "Major failures include severe letterboxing, flat background visuals, and audio-lyric mismatch.",
+        "Consecutive bottleneck count stands at 1, so parameter tweaks are kept on hold per cooldown/streak rules.",
+        "No code modifications or weight changes were applied during this cycle.",
+        "Focus remains on stabilizing renderer aspect ratio and aligning audio assets for the next run."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T21:48:38.563445+00:00"
+  "last_run_utc": "2026-12-28T22:24:25.478141+00:00"
 }

@@ -463,6 +463,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T22:24:25.481410+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Siyaah",
+      "artist": "Anuv Jain",
+      "song_key": "siyaah::anuv jain",
+      "language": "Hindi",
+      "archetype_id": "midnight_blue_velvet_cinema",
+      "original_concept": "A solitary obsidian pendulum swings inside a tall frosted glass vitrine, its rhythmic arc catching cold moonlight and scattering fine indigo dust across bruised velvet sheets.",
+      "palette_primary": "#E2E8F0",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "slowed_reverb",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 12.0,
+      "hook_duration_sec": 10.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 0.0,
+      "style_parity_score": 0.0,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

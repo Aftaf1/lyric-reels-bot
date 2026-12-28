@@ -1,9 +1,9 @@
 {
   "finalized": false,
   "best_score": 9.5,
-  "bootcamp_rounds": 10,
+  "bootcamp_rounds": 11,
   "reference_videos_synthesized": 11,
-  "last_run_utc": "2026-12-28T18:31:40.570560+00:00",
+  "last_run_utc": "2026-12-28T19:41:36.171327+00:00",
   "last_run_mode": "bootcamp",
   "last_blind_parity": false,
   "consecutive_failures": 0,

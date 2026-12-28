@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-28T17:40:53.568406+00:00",
+  "synthesized_at_utc": "2026-12-28T19:30:04.999653+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed_9_16_vertical",
+    "framing": "Full-bleed vertical 9:16 video composition with smooth Ken Burns zoom (1.13x scaling) filling the entire screen without letterbox bars.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "high_dynamic_lyric_sync",
-      "rule": "maintain smooth cross-dissolving transitions tied directly to lyrical peaks and downbeats"
+      "energy": "dynamic rhythmic narrative flow matching musical beats",
+      "rule": "Cut strictly on primary transient beats or lyrical transitions to maintain high viewer retention."
     },
     "typography_hierarchy": {
-      "display_style": "bold_cinematic_script_or_serif",
-      "secondary_style": "clean_tracked_sans",
-      "placement": "centered_lower_third",
-      "rule": "prominent glowing or textured typography that anchors the visual focus without obscuring core character action"
+      "display_style": "Elegant handwritten script with high-contrast outer glow",
+      "secondary_style": "Clean minimal sans-serif for sub-captions",
+      "placement": "Center-lower third overlay framing the primary visual subject",
+      "rule": "Ensure maximum legibility over dark textured backgrounds by applying subtle drop shadows and glowing borders."
     },
     "active_word_highlight": {
-      "style": "bright_luminance_pop_with_subtle_bloom"
+      "style": "Immediate scale pop and color transition from translucent white to glowing gold/amber on the active spoken word."
     },
     "color_grading": {
-      "contrast_target": "cinematic_rich_shadows",
+      "contrast_target": "Deep cinematic contrast with rich shadows and controlled highlights",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "moody_desaturated_with_warm_highlights"
+      "saturation_style": "Desaturated moody palette with selective warm golden or cool teal accents."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "immediate high-impact lyric display coupled with a rapid zoom burst to capture initial retention"
+      "rule": "Open with an arresting high-contrast visual and the first lyric fragment instantly scaled up with zero delay."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to deep cinematic vignette with lingering text decay"
+      "style": "Smooth fade-to-black combined with a slow optical zoom deceleration and text dissolve."
     }
   },
   "recommended_render_defaults": {

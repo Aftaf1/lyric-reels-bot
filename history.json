@@ -351,6 +351,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T19:42:46.948021+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Khoobsurat",
+      "artist": "Taaruk Raina",
+      "song_key": "khoobsurat::taaruk raina",
+      "language": "Hindi",
+      "archetype_id": "painterly_romance_contrast",
+      "original_concept": "Original visual essay for 'Khoobsurat' anchored in Transition from distant wistful longing to the warm, blinding intimacy of sudden realization., tailored beyond the 'Painterly Romance Contrast' craft benchmark.",
+      "palette_primary": "#E7B4A8",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 12.0,
+      "hook_duration_sec": 10.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.6,
+      "vision_score": 1.6,
+      "style_parity_score": 1.6,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

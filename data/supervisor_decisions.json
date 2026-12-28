@@ -5,7 +5,7 @@
     "max_vision_retries": 2
   },
   "last_bottleneck_category": "vision_editorial_collage_layering",
-  "consecutive_bottleneck_count": 1,
+  "consecutive_bottleneck_count": 2,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -816,7 +816,62 @@
         "Strict supervisor rules prevent parameter tweaks until consecutive bottlenecks reach 2 and cooldown clears.",
         "System maintains observation mode while awaiting stabilized score trends across upcoming runs."
       ]
+    },
+    {
+      "timestamp": "2026-12-28T19:42:46.944664+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.8-flash",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.6)",
+        "renderer": "degraded (procedural art)",
+        "vision_critic": "below_gate (1.6, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 5.4,
+        "curr_vision_score": 1.6,
+        "vision_delta": -3.8,
+        "avg_recent_vision_score": 8.52,
+        "avg_recent_plan_score": 8.65,
+        "curr_plan_score": 8.6,
+        "trend_direction": "regressing",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_editorial_collage_layering",
+      "bottleneck_severity": "critical",
+      "consecutive_bottleneck_count": 2,
+      "runs_since_last_edit": 2,
+      "cooldown_active": true,
+      "reasoning": "The renderer fell back to basic centered subtitles over a plain gradient, missing the reference's dynamic anime/editorial collage plates and failing blind parity. Cooldown is currently active (2 of 3 runs elapsed), preventing parameter tuning to avoid overfitting.",
+      "recommended_human_action": "Inspect Remotion asset pipelines or provide layered collage illustration assets so procedural rendering does not fall back to static gradient backgrounds.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_cooldown",
+      "validation_note": "cooldown active (2/3 runs since last edit)",
+      "vision_score_at_decision": 1.6,
+      "hard_failures_at_decision": 4,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Vision gate failed dramatically with a score of 1.6/10 against the 9.3 target threshold.",
+        "Root cause is missing editorial collage layers and expressive typography, triggering 6.0 points in hard penalties.",
+        "Three internal self-coder repair attempts failed to surpass the baseline (1.5 and 0.4 vs 1.6) and were reverted.",
+        "Cooldown policy is enforced (run 2/3), blocking automated hyperparameter tweaks this cycle.",
+        "Pipeline remains blocked from publishing until layered visual assets and mixed-font typography are restored."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T18:31:50.233595+00:00"
+  "last_run_utc": "2026-12-28T19:42:46.944664+00:00"
 }

@@ -38,6 +38,7 @@ from agents import (
     reference_synthesizer,
     renderer,
     self_coder,
+    supervisor,
     trend_scout,
     viral_analyzer,
     viral_scout,
@@ -307,6 +308,12 @@ def main() -> int:
     master_playbook_path = Path("data/master_playbook.json")
     watchlist_path = Path("data/watchlist.json")
     render_config_path = Path("data/render_config.json")
+    supervisor_decisions_path = Path("data/supervisor_decisions.json")
+    max_critic_retries, max_vision_retries = supervisor.get_retry_limits(
+        supervisor_decisions_path,
+        default_critic=MAX_CRITIC_RETRIES,
+        default_vision=MAX_VISION_RETRIES,
+    )
     playbook_path = Path("viral_playbook.json")
     history_path = Path("history.json")
     output_dir = Path("output")
@@ -407,7 +414,7 @@ def main() -> int:
         critic_history: list[dict] = []
         feedback_map = {"metaphor_analyst": "", "hook_specialist": "", "creative_director": ""}
 
-        max_plan_attempts = 1 + MAX_CRITIC_RETRIES
+        max_plan_attempts = 1 + max_critic_retries
         for attempt in range(1, max_plan_attempts + 1):
             print(f"\n=== Creative Round {attempt}/{max_plan_attempts} ===")
 
@@ -465,7 +472,7 @@ def main() -> int:
                 feedback_map = critic_result.get("feedback") or feedback_map
                 print(
                     f"[main] Pre-render Critic requested revision (score={critic_result['score']}/10 < 8). "
-                    f"Retrying ({attempt}/{MAX_CRITIC_RETRIES})..."
+                    f"Retrying ({attempt}/{max_critic_retries})..."
                 )
             else:
                 print(
@@ -499,7 +506,7 @@ def main() -> int:
         )
 
         # 8. Remotion Render + Vision Critic + Auto-Tune / Self-Coding Retry Loop
-        max_render_attempts = 1 + MAX_VISION_RETRIES
+        max_render_attempts = 1 + max_vision_retries
         vision_history: list[dict[str, Any]] = []
         self_code_log: list[str] = []
         winning_code_files: list[str] = []
@@ -944,6 +951,35 @@ def main() -> int:
             pipeline_state=pipeline_state,
             scout_summary=scout_summary or None,
         )
+
+        # Meta-Supervisor Agent: review all agents, auto-revert regressions, tune repeated bottlenecks safely,
+        # and prepend the 5-line Executive Summary to the very top of $GITHUB_STEP_SUMMARY.
+        supervisor_result: dict[str, Any] = {}
+        try:
+            print("\n=== Post-Run: supervisor (Meta-Supervisor Review) ===")
+            supervisor_result = supervisor.run(
+                repo_root=repo_root,
+                master_playbook_path=master_playbook_path,
+                pipeline_state_path=PIPELINE_STATE_PATH,
+                watchlist_path=watchlist_path,
+                history_path=history_path,
+                decisions_path=supervisor_decisions_path,
+                run_mode=run_mode,
+                gate_status=gate_status,
+                scout_summary=scout_summary,
+                synth_result=synth_result,
+                critic_result=critic_result,
+                render_result=best_render_result,
+                vision_result=best_vision,
+                vision_history=vision_history,
+                self_code_log=self_code_log,
+                gemini_api_key=gemini_api_key,
+                write_step_summary=True,
+            )
+            summary_payload["supervisor"] = supervisor_result
+            save_json(plan_path, summary_payload)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[main] supervisor review failed gracefully (continuing): {exc}")
 
         if not skip_history_update:
             history.setdefault("reels", []).append(

@@ -11,5 +11,6 @@ __all__ = [
     "lyric_sync",
     "critic",
     "self_coder",
+    "supervisor",
     "renderer",
 ]

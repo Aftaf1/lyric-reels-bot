@@ -22,11 +22,13 @@ Starts with:
 ## Key Files & Directories
 
 - `data/pipeline_state.json`: Two-Phase gate state (`finalized`, `best_score`, `bootcamp_rounds`).
+- `data/supervisor_decisions.json`: Persistent Meta-Supervisor log, reasoning, before-snapshots for regression auto-revert, and bounded `retry_limits`.
 - `data/watchlist.json`: Viral Reel Scout queries, handles, `min_style_similarity: 8.8`, `min_engagement`, and persistent `seen_urls`.
 - `data/master_playbook.json`: Synthesized multi-reference quality benchmark (`target_score_threshold: 9.3`).
 - `data/render_config.json`: Bounded tunable render knobs (`full_9_16` default, cross-dissolve, grain, vignette, glow, light leak, scrim, font scale, word gap, active-word scale, Ken Burns zoom, particles, outro duration, max words/phrase).
 - `assets/references/`: Drop `.mp4` reference Reels here (or set `REF_DRIVE_FOLDER_URL` to a public Google Drive folder).
 - `assets/clips/`: Optional drop-in background `.mp4`/`.mov`/`.webm` clips.
+- `agents/supervisor.py`: Post-run Meta-Supervisor using the strongest available Gemini model (`SUPERVISOR_GEMINI_MODEL`, then `gemini-3.8-flash` / `gemini-3.5-flash-lite`) to diagnose the single biggest bottleneck, safely tune non-locked config on repeated bottlenecks (`py_compile` + invariant checks + auto-revert on regression), never touch `.github/workflows/`/secrets/hard publish guards, and prepend a 5-line Executive Summary to `$GITHUB_STEP_SUMMARY`.
 - `agents/viral_scout.py`: Discovers fresh Instagram Reels (Apify/Scrapfly primary, web-search fallback), enforces engagement + strict `8.8/10` Gemini Vision style gate, merges stronger traits into `data/master_playbook.json`, and triggers `self_coder.py` PR upgrades for missing techniques.
 - `agents/critic.py`: Zero-tolerance Vision Critic (`>= 9.3/10` + Blind Parity Check), `comparison_sheet.jpg`, and UTF-8 `critic_report.txt`.
 - `agents/self_coder.py`: Allowlisted surgical patcher (`lyric_sync.py`, `renderer.py`, `creative_director.py`, `hook_specialist.py`, `metaphor_analyst.py`, `remotion/src/*.ts{,x}`) with `py_compile`/`tsc --noEmit` validation and auto-rollback.

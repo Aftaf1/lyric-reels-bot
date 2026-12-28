@@ -575,6 +575,7 @@ def main() -> int:
                     gemini_api_key=gemini_api_key,
                     attempt=r_attempt,
                     target_score=VISION_TARGET_SCORE,
+                    track_info=track_info,
                 )
             except Exception as exc:  # noqa: BLE001
                 if r_attempt == 1 or not best:

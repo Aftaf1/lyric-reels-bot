@@ -214,6 +214,50 @@ def _is_hallucination(text: str) -> bool:
     return any(h in low for h in HALLUCINATION_PHRASES)
 
 
+LANGUAGE_CODE_MAP = {
+    "punjabi": "pa",
+    "panjabi": "pa",
+    "hindi": "hi",
+    "hinglish": "hi",
+    "english": "en",
+    "tamil": "ta",
+    "urdu": "ur",
+    "telugu": "te",
+    "bengali": "bn",
+    "bangla": "bn",
+    "malayalam": "ml",
+    "gujarati": "gu",
+    "marathi": "mr",
+    "kannada": "kn",
+    "spanish": "es",
+    "korean": "ko",
+    "japanese": "ja",
+}
+
+
+def resolve_whisper_language(language_hint: str) -> Optional[str]:
+    """Resolve simple or compound language hints (e.g. 'Urdu/Punjabi') to a Whisper ISO code."""
+    raw = (language_hint or "").strip().lower()
+    if not raw or raw in {"auto", "unknown"}:
+        return None
+    if raw in LANGUAGE_CODE_MAP:
+        return LANGUAGE_CODE_MAP[raw]
+    if raw in set(LANGUAGE_CODE_MAP.values()):
+        return raw
+    tokens = [tok for tok in re.split(r"[/,;|+\s_-]+", raw) if tok]
+    # Prefer Punjabi/Tamil/Telugu/Bengali over generic Hindi/Urdu when both are listed.
+    priority = ("punjabi", "panjabi", "tamil", "telugu", "bengali", "malayalam", "marathi", "gujarati", "kannada")
+    for p in priority:
+        if p in tokens:
+            return LANGUAGE_CODE_MAP[p]
+    for tok in tokens:
+        if tok in LANGUAGE_CODE_MAP:
+            return LANGUAGE_CODE_MAP[tok]
+        if tok in set(LANGUAGE_CODE_MAP.values()):
+            return tok
+    return None
+
+
 def run(
     audio_path: Path,
     duration_sec: float,
@@ -233,21 +277,7 @@ def run(
     detected_lang = language_hint or "auto"
     source = ""
 
-    lang_map = {
-        "hindi": "hi",
-        "hinglish": "hi",
-        "english": "en",
-        "punjabi": "pa",
-        "tamil": "ta",
-        "urdu": "ur",
-        "telugu": "te",
-        "bengali": "bn",
-        "malayalam": "ml",
-        "spanish": "es",
-        "korean": "ko",
-        "japanese": "ja",
-    }
-    whisper_lang = lang_map.get((language_hint or "").strip().lower())
+    whisper_lang = resolve_whisper_language(language_hint)
 
     try:
         from faster_whisper import WhisperModel
@@ -255,7 +285,7 @@ def run(
         print(f"[lyric_sync] Loading Faster-Whisper model='{model_size}' (CPU, int8)...")
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-        print(f"[lyric_sync] Transcribing {audio_path.name} with word-level timestamps...")
+        print(f"[lyric_sync] Transcribing {audio_path.name} with word-level timestamps (lang={whisper_lang or 'auto'})...")
         segments, info = model.transcribe(
             str(audio_path),
             language=whisper_lang,

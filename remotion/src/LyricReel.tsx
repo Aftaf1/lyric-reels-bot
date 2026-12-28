@@ -513,6 +513,14 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.cubic),
   });
+  // Fade out persistent watermark/credit before the final white fade-out card so it never bleeds through.
+  const watermarkOpacity = interpolate(
+    t,
+    [Math.max(0, outroStart - 0.25), outroStart + 0.05],
+    [1, 0],
+    { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+  );
+  const hidePersistentChrome = outroOpacity > 0.02 || watermarkOpacity <= 0.01;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;
@@ -670,27 +678,30 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
                 </div>
               </div>
             ) : null}
-            {/* Branding inside landscape frame */}
-            <div
-              style={{
-                position: "absolute",
-                bottom: 48,
-                left: 68,
-                right: 68,
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                fontFamily: bodyFontFamily,
-                fontSize: 24,
-              }}
-            >
-              <span style={{ color: hexToRgba(palette.accent, 0.86) }}>
-                {props.brandingMode === "watermark_plus_credit" ? `${props.songTitle} · ${props.artist}` : ""}
-              </span>
-              <span style={{ color: hexToRgba(palette.text, 0.65), letterSpacing: "0.04em" }}>
-                @{props.brandHandle}
-              </span>
-            </div>
+            {/* Branding inside landscape frame (hidden on white outro card) */}
+            {!hidePersistentChrome ? (
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: 48,
+                  left: 68,
+                  right: 68,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  fontFamily: bodyFontFamily,
+                  fontSize: 24,
+                  opacity: watermarkOpacity,
+                }}
+              >
+                <span style={{ color: hexToRgba(palette.accent, 0.86) }}>
+                  {props.brandingMode === "watermark_plus_credit" ? `${props.songTitle} · ${props.artist}` : ""}
+                </span>
+                <span style={{ color: hexToRgba(palette.text, 0.65), letterSpacing: "0.04em" }}>
+                  @{props.brandHandle}
+                </span>
+              </div>
+            ) : null}
           </div>
           {props.showRotateIcon ? <RotatePhoneBadge bodyFontFamily={bodyFontFamily} frame={frame} fps={fps} /> : null}
         </AbsoluteFill>
@@ -734,28 +745,31 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
             {renderStageInner()}
           </div>
 
-          <div
-            style={{
-              position: "absolute",
-              bottom: 310,
-              left: 0,
-              right: 0,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 10,
-              fontFamily: bodyFontFamily,
-            }}
-          >
-            {props.brandingMode === "watermark_plus_credit" ? (
-              <div style={{ fontSize: 24, color: hexToRgba(palette.accent, 0.85), letterSpacing: "0.03em" }}>
-                {props.songTitle} · {props.artist}
+          {!hidePersistentChrome ? (
+            <div
+              style={{
+                position: "absolute",
+                bottom: 310,
+                left: 0,
+                right: 0,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 10,
+                fontFamily: bodyFontFamily,
+                opacity: watermarkOpacity,
+              }}
+            >
+              {props.brandingMode === "watermark_plus_credit" ? (
+                <div style={{ fontSize: 24, color: hexToRgba(palette.accent, 0.85), letterSpacing: "0.03em" }}>
+                  {props.songTitle} · {props.artist}
+                </div>
+              ) : null}
+              <div style={{ fontSize: 26, color: hexToRgba(palette.text, 0.62), letterSpacing: "0.05em" }}>
+                @{props.brandHandle}
               </div>
-            ) : null}
-            <div style={{ fontSize: 26, color: hexToRgba(palette.text, 0.62), letterSpacing: "0.05em" }}>
-              @{props.brandHandle}
             </div>
-          </div>
+          ) : null}
         </AbsoluteFill>
       ) : (
         <AbsoluteFill>
@@ -790,7 +804,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
             </div>
           ) : null}
 
-          {props.brandingMode === "watermark_plus_credit" ? (
+          {!hidePersistentChrome && props.brandingMode === "watermark_plus_credit" ? (
             <div
               style={{
                 position: "absolute",
@@ -803,28 +817,32 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
                 color: hexToRgba(palette.accent, 0.88),
                 letterSpacing: "0.04em",
                 textShadow: "0 2px 12px rgba(0,0,0,0.65)",
+                opacity: watermarkOpacity,
               }}
             >
               {props.songTitle} · {props.artist}
             </div>
           ) : null}
 
-          <div
-            style={{
-              position: "absolute",
-              bottom: 210,
-              left: 0,
-              right: 0,
-              textAlign: "center",
-              fontFamily: bodyFontFamily,
-              fontSize: 27,
-              color: hexToRgba(palette.text, 0.64),
-              letterSpacing: "0.05em",
-              textShadow: "0 2px 10px rgba(0,0,0,0.6)",
-            }}
-          >
-            @{props.brandHandle}
-          </div>
+          {!hidePersistentChrome ? (
+            <div
+              style={{
+                position: "absolute",
+                bottom: 210,
+                left: 0,
+                right: 0,
+                textAlign: "center",
+                fontFamily: bodyFontFamily,
+                fontSize: 27,
+                color: hexToRgba(palette.text, 0.64),
+                letterSpacing: "0.05em",
+                textShadow: "0 2px 10px rgba(0,0,0,0.6)",
+                opacity: watermarkOpacity,
+              }}
+            >
+              @{props.brandHandle}
+            </div>
+          ) : null}
         </AbsoluteFill>
       )}
 

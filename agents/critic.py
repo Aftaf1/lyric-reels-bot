@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+from typing import Any
 
 from agents.metaphor_analyst import BANNED_CLICHE_TERMS
 from agents.utils import clamp, gemini_generate_json
@@ -425,6 +426,305 @@ def _measure_frame_motion(frame_paths: list[Path], check_count: int = 4) -> floa
     return round(float(np.mean(diffs)), 4)
 
 
+def _select_diverse_keyframes(paths: list[str], max_count: int = 3) -> list[Path]:
+    """Select up to max_count real keyframes prioritizing distinct reference videos."""
+    existing = [Path(p) for p in paths if p and Path(p).exists()]
+    if not existing:
+        return []
+    picked: list[Path] = []
+    seen_parents: set[str] = set()
+    for fp in existing:
+        parent_key = str(fp.parent.resolve())
+        if parent_key not in seen_parents:
+            picked.append(fp)
+            seen_parents.add(parent_key)
+            if len(picked) >= max_count:
+                return picked
+    for fp in existing:
+        if fp not in picked:
+            picked.append(fp)
+            if len(picked) >= max_count:
+                break
+    return picked
+
+
+def _select_interior_rendered_keyframes(reel_frames: list[Path], max_count: int = 3) -> list[Path]:
+    """Select 2-3 interior rendered keyframes avoiding frame-0 fade-in and the final white outro card."""
+    valid = [Path(p) for p in reel_frames if Path(p).exists()]
+    if len(valid) <= max_count:
+        return valid
+    if len(valid) >= 5 and max_count == 3:
+        # reel_frames are sampled at [0.06, 0.25, 0.48, 0.72, 0.94] -> pick the 3 active lyric frames.
+        return [valid[1], valid[2], valid[3]]
+    step = (len(valid) - 1) / max(1, max_count - 1)
+    idxs = sorted({min(len(valid) - 1, int(round(i * step))) for i in range(max_count)})
+    return [valid[i] for i in idxs]
+
+
+def _extract_audio_for_verification(video_path: Path, out_wav: Path) -> bool:
+    """Extract 16kHz mono PCM WAV directly from the rendered MP4 for lyric verification."""
+    import shutil
+    import subprocess
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or not video_path.exists():
+        return False
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-nostats",
+                "-loglevel",
+                "error",
+                "-i",
+                str(video_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(out_wav),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        return proc.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 16_000
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _transcribe_audio_with_whisper(wav_path: Path, language_code: str | None) -> tuple[str, str, str]:
+    """Transcribe extracted rendered audio with faster-whisper. Returns (transcript, detected_lang, error)."""
+    import os
+
+    model_size = os.getenv("WHISPER_MODEL", "base").strip() or "base"
+    try:
+        from faster_whisper import WhisperModel
+
+        model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        segments, info = model.transcribe(
+            str(wav_path),
+            language=language_code,
+            task="transcribe",
+            vad_filter=False,
+            beam_size=5,
+            condition_on_previous_text=False,
+            no_speech_threshold=0.6,
+            compression_ratio_threshold=2.2,
+        )
+        texts: list[str] = []
+        for seg in segments:
+            t = str(getattr(seg, "text", "") or "").strip()
+            if t and float(getattr(seg, "no_speech_prob", 0.0) or 0.0) <= 0.78:
+                texts.append(t)
+        return " ".join(texts).strip(), str(getattr(info, "language", "") or language_code or "unknown"), ""
+    except Exception as exc:  # noqa: BLE001
+        return "", str(language_code or "unknown"), f"{type(exc).__name__}: {exc}"
+
+
+def _ascii_token_overlap(transcript: str, on_screen_text: str) -> float:
+    from agents.utils import normalize_key
+
+    tx_toks = {t for t in normalize_key(transcript).split() if len(t) >= 2}
+    os_toks = {t for t in normalize_key(on_screen_text).split() if len(t) >= 2}
+    if not tx_toks or not os_toks:
+        return 0.0
+    shared = len(tx_toks & os_toks)
+    recall = shared / len(tx_toks)
+    precision = shared / len(os_toks)
+    return round((2 * recall * precision) / max(1e-6, recall + precision), 3)
+
+
+def verify_rendered_audio_lyrics(
+    *,
+    video_path: Path,
+    phrases: list[dict],
+    track_info: dict | None,
+    lyrics_meta: dict,
+    out_dir: Path,
+    gemini_api_key: str = "",
+) -> dict[str, Any]:
+    """Extract/transcribe rendered MP4 audio and verify on-screen lyrics match sung words & song mood/hook."""
+    from agents.lyric_sync import resolve_whisper_language
+    from agents.utils import extract_json_object, gemini_model_candidates, has_mojibake, make_gemini_client
+
+    tinfo = track_info or {}
+    lang_hint = str(tinfo.get("language") or lyrics_meta.get("detected_language") or "").strip()
+    whisper_lang = resolve_whisper_language(lang_hint)
+    lyric_texts = [str(p.get("text") or "").strip() for p in phrases if str(p.get("text") or "").strip()]
+    on_screen_text = " ".join(lyric_texts).strip()
+
+    result: dict[str, Any] = {
+        "checked": False,
+        "verified": False,
+        "failed": False,
+        "garbled": False,
+        "matches_audio": False,
+        "matches_mood_and_hook": False,
+        "language_hint": lang_hint or "auto",
+        "whisper_lang_code": whisper_lang or "auto",
+        "detected_audio_language": str(lyrics_meta.get("detected_language") or "unknown"),
+        "rendered_transcript": "",
+        "match_confidence": 0.0,
+        "reason": "",
+        "source": "unverified",
+        "score_cap": 7.0,
+    }
+
+    if not on_screen_text:
+        result.update({"checked": True, "failed": True, "garbled": True, "reason": "No on-screen lyrics found to verify against rendered audio.", "source": "deterministic"})
+        return result
+    if "\ufffd" in on_screen_text or has_mojibake(on_screen_text):
+        result.update({"checked": True, "failed": True, "garbled": True, "reason": "On-screen lyrics contain UTF-8 mojibake/replacement characters.", "source": "deterministic"})
+        return result
+
+    wav_path = out_dir / "rendered_audio_check.wav"
+    try:
+        if not _extract_audio_for_verification(video_path, wav_path):
+            result.update(
+                {
+                    "checked": True,
+                    "failed": True,
+                    "reason": f"Could not extract rendered audio stream from {video_path.name} for lyric verification.",
+                    "source": "ffmpeg_extract_failed",
+                }
+            )
+            return result
+
+        transcript, detected_lang, whisper_err = _transcribe_audio_with_whisper(wav_path, whisper_lang)
+        result["rendered_transcript"] = transcript[:500]
+        if detected_lang:
+            result["detected_audio_language"] = detected_lang
+
+        # 1. Preferred: Gemini multimodal audio verification (handles Gurmukhi/Devanagari <-> Romanized Punjabi/Hinglish).
+        if gemini_api_key and wav_path.exists():
+            wav_bytes = wav_path.read_bytes()
+            if 16_000 < len(wav_bytes) <= 10 * 1024 * 1024:
+                try:
+                    from google.genai import types as genai_types
+
+                    client = make_gemini_client(gemini_api_key)
+                    audio_part = genai_types.Part.from_bytes(data=wav_bytes, mime_type="audio/wav")
+                    prompt = (
+                        "You are a strict bilingual/multilingual audio-to-caption QA critic for @lyrisongs lyric Reels.\n"
+                        "LISTEN CAREFULLY to the attached audio extracted directly from the FINAL RENDERED MP4.\n"
+                        f"Track metadata: title='{tinfo.get('title', 'unknown')}', artist='{tinfo.get('artist', 'unknown')}', "
+                        f"expected_language='{lang_hint or 'auto'}', mood='{tinfo.get('mood_hint', '')}', "
+                        f"hook_hint='{tinfo.get('hook_lyrics_hint', '')}'.\n"
+                        f"Whisper transcript ({detected_lang}, lang_code={whisper_lang or 'auto'}): \"{transcript}\"\n"
+                        f"On-screen rendered lyrics shown to viewers: {lyric_texts}\n\n"
+                        "STRICT VERIFICATION RULES:\n"
+                        "- Natural Romanization matches (e.g., Punjabi Gurmukhi/Hindi Devanagari sung audio vs clean Roman Punjabi/Hinglish text) ARE VALID.\n"
+                        "- Mark `lyrics_match_audio: false` if the on-screen lyrics say materially different words than what is sung/spoken, drop major phrases, or belong to another section/song.\n"
+                        "- Mark `lyrics_garbled: true` if the lyrics contain Whisper nonsense, broken phonetic gibberish (especially garbled Punjabi/Hindi), repeated hallucination loops, or unreadable transliteration.\n"
+                        "- Mark `matches_song_mood_and_hook: false` if the lyrics contradict the song's actual hook/mood or look like generic/placeholder text.\n"
+                        "Return ONLY valid JSON:\n"
+                        "{\n"
+                        '  "lyrics_match_audio": true,\n'
+                        '  "lyrics_garbled": false,\n'
+                        '  "matches_song_mood_and_hook": true,\n'
+                        '  "detected_audio_language": "pa",\n'
+                        '  "heard_lyrics_excerpt": "brief exact words heard in the audio",\n'
+                        '  "match_confidence": 0.9,\n'
+                        '  "mismatch_reason": ""\n'
+                        "}"
+                    )
+                    for model in gemini_model_candidates():
+                        try:
+                            resp = client.models.generate_content(model=model, contents=[prompt, audio_part])
+                            parsed = extract_json_object(getattr(resp, "text", "") or "")
+                            match_audio = parsed.get("lyrics_match_audio") is True
+                            garbled = parsed.get("lyrics_garbled") is True
+                            match_hook = parsed.get("matches_song_mood_and_hook") is True
+                            conf = float(parsed.get("match_confidence") if parsed.get("match_confidence") is not None else 0.0)
+                            excerpt = str(parsed.get("heard_lyrics_excerpt") or "").strip()
+                            reason = str(parsed.get("mismatch_reason") or "").strip()
+                            ok = match_audio and (not garbled) and match_hook and conf >= 0.6
+                            if not ok and not reason:
+                                parts = []
+                                if not match_audio:
+                                    parts.append("on-screen lyrics do not match rendered audio")
+                                if garbled:
+                                    parts.append("on-screen lyrics appear garbled/nonsensical")
+                                if not match_hook:
+                                    parts.append("lyrics mismatch song hook/mood")
+                                if conf < 0.6:
+                                    parts.append(f"low verification confidence ({conf:.2f})")
+                                reason = "; ".join(parts)
+                            result.update(
+                                {
+                                    "checked": True,
+                                    "verified": ok,
+                                    "failed": not ok,
+                                    "garbled": garbled,
+                                    "matches_audio": match_audio,
+                                    "matches_mood_and_hook": match_hook,
+                                    "detected_audio_language": str(parsed.get("detected_audio_language") or detected_lang),
+                                    "heard_lyrics_excerpt": excerpt[:220],
+                                    "match_confidence": round(clamp(conf, 0.0, 1.0), 2),
+                                    "reason": reason,
+                                    "source": f"gemini_audio_verify:{model}",
+                                }
+                            )
+                            return result
+                        except Exception as exc:  # noqa: BLE001
+                            print(f"[critic] Audio lyric verification model '{model}' failed: {exc}")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[critic] Gemini audio lyric verification skipped: {exc}")
+
+        # 2. Offline fallback using Whisper transcript when both sides are predominantly Latin/ASCII.
+        if transcript:
+            tx_non_ascii = sum(1 for ch in transcript if ord(ch) > 127) / max(1, len(transcript))
+            os_non_ascii = sum(1 for ch in on_screen_text if ord(ch) > 127) / max(1, len(on_screen_text))
+            if (tx_non_ascii < 0.15) == (os_non_ascii < 0.15):
+                overlap = _ascii_token_overlap(transcript, on_screen_text)
+                ok = overlap >= 0.35
+                result.update(
+                    {
+                        "checked": True,
+                        "verified": ok,
+                        "failed": not ok,
+                        "matches_audio": ok,
+                        "matches_mood_and_hook": ok,
+                        "match_confidence": overlap,
+                        "reason": "" if ok else f"Rendered audio transcript mismatch (overlap={overlap:.2f}, transcript='{transcript[:140]}').",
+                        "source": "whisper_transcript_overlap",
+                    }
+                )
+                return result
+            result.update(
+                {
+                    "checked": False,
+                    "verified": False,
+                    "failed": False,
+                    "reason": f"Cross-script verification requires Gemini audio (transcript lang={detected_lang}, on-screen script differs).",
+                    "source": "whisper_cross_script_unverified",
+                }
+            )
+            return result
+
+        result.update(
+            {
+                "checked": False,
+                "verified": False,
+                "failed": False,
+                "reason": f"Audio lyric verification unavailable ({whisper_err or 'empty transcript and no Gemini audio verdict'}).",
+                "source": "audio_verify_unavailable",
+            }
+        )
+        return result
+    finally:
+        wav_path.unlink(missing_ok=True)
+
+
 def run_vision_critic(
     video_path: Path,
     render_result: dict,
@@ -438,9 +738,9 @@ def run_vision_critic(
     gemini_api_key: str = "",
     attempt: int = 1,
     target_score: float = 9.3,
+    track_info: dict | None = None,
 ) -> dict:
-    """Real multimodal Vision Critic inspecting rendered output/reel.mp4 vs master_playbook & references."""
-    import numpy as np
+    """Real multimodal Vision Critic performing image-to-image reference parity, flat B-roll gating, and rendered audio lyric checks."""
     from PIL import Image
     from agents.utils import extract_json_object, gemini_model_candidates, has_mojibake, load_json, make_gemini_client, normalize_key, read_utf8_text
 
@@ -463,6 +763,7 @@ def run_vision_critic(
     needs_code_edit = False
     target_files: list[str] = []
     code_edit_instructions = ""
+    score_caps: list[float] = []
 
     # 1. Deterministic hard checks
     if aspect_mode != "full_9_16" or lb_detected:
@@ -492,6 +793,7 @@ def run_vision_critic(
         needs_code_edit = True
         target_files.append("agents/lyric_sync.py")
         code_edit_instructions += " Deduplicate consecutive lyrics and strip garbled/hallucinated Hindi/Punjabi tokens."
+        score_caps.append(7.0)
 
     mojibake_files = []
     for p in (caption_path, lyrics_json_path, props_path):
@@ -505,6 +807,7 @@ def run_vision_critic(
         hard_failures.append(f"UTF-8 mojibake in {mojibake_files}.")
         penalties.append("UTF8_PENALTY (-1.5)")
         issues.append(f"Fix UTF-8 encoding in {mojibake_files}.")
+        score_caps.append(7.0)
 
     streams_ok = (
         video.get("width") == 1080
@@ -539,79 +842,133 @@ def run_vision_critic(
         config_patch["particle_count"] = 24
         config_patch["light_leak_opacity"] = 0.2
 
-    # Baseline deterministic scores (offline ceiling stays < 9.3 because Blind Parity Check requires Gemini Vision)
+    # 1b. Rendered Audio-to-On-Screen Lyric Verification (blocks score > 7.0 & publishing on mismatch/garble)
+    audio_lyric_check = verify_rendered_audio_lyrics(
+        video_path=video_path,
+        phrases=phrases,
+        track_info=track_info,
+        lyrics_meta=lyrics_meta,
+        out_dir=out_frames_dir,
+        gemini_api_key=gemini_api_key,
+    )
+    if audio_lyric_check.get("failed"):
+        msg = f"Audio-to-Lyric Verification FAILED ({audio_lyric_check.get('source')}): {audio_lyric_check.get('reason')}"
+        hard_failures.append(msg)
+        penalties.append("LYRIC_AUDIO_MISMATCH_CAP (<=7.0)")
+        issues.append(msg)
+        needs_code_edit = True
+        if "agents/lyric_sync.py" not in target_files:
+            target_files.append("agents/lyric_sync.py")
+        code_edit_instructions += " Fix audio transcription language/romanization so on-screen lyrics match the actual sung/spoken rendered audio without garbled words."
+        score_caps.append(float(audio_lyric_check.get("score_cap") or 7.0))
+
+    # Baseline deterministic scores (offline ceiling stays < 9.3 because true image-to-image parity requires Gemini Vision + real ref keyframes)
     det_dims = {
         "framing_full_9_16": 9.2 if (aspect_mode == "full_9_16" and not lb_detected) else 5.5,
-        "lyric_accuracy_clarity": 8.9 if (not dup_pairs and not bad_lyric_tokens and phrases) else 5.5,
+        "lyric_accuracy_clarity": 8.9 if (not dup_pairs and not bad_lyric_tokens and phrases and not audio_lyric_check.get("failed")) else 5.0,
         "motion_pacing_energy": round(clamp(8.9 - static_penalty, 4.0, 9.5), 1),
-        "typography_hierarchy_legibility": 8.8,
-        "active_word_highlight_timing": 8.7 if str(lyrics_meta.get("source") or "").startswith("faster-whisper") else 7.8,
-        "color_grading_and_outro_polish": 8.8 if float(props.get("outroDurationSec") or 0.0) >= 1.2 else 7.5,
-        "benchmark_blended_polish": 8.7 if (cross_sec > 0 and len(scenes) >= 2) else 6.0,
+        "editorial_collage_layering": 6.5,
+        "mixed_font_typography_and_depth": 6.8,
+        "active_word_highlight_timing": 8.4 if str(lyrics_meta.get("source") or "").startswith("faster-whisper") else 7.4,
+        "color_grading_and_outro_polish": 8.6 if float(props.get("outroDurationSec") or 0.0) >= 1.2 else 7.4,
     }
     score = round(sum(det_dims.values()) / len(det_dims), 1)
     indistinguishable_from_reference = False
     blind_parity_checked = False
-    summary = "Deterministic vision & integrity checks completed (Blind Parity Check not run)."
+    image_to_image_used = False
+    flat_broll_flagged = False
+    static_subtitles_flagged = False
+    has_collage_layering: bool | None = None
+    has_mixed_font_typo: bool | None = None
+    summary = "Deterministic vision, layering, and audio-lyric checks completed (image-to-image Blind Parity Check not run)."
     source = "deterministic_vision_critic"
 
-    # 2. Gemini Multimodal Vision inspection + Blind Parity Check vs reference keyframes & master_playbook
-    valid_ref_paths = [Path(p) for p in reference_keyframes if Path(p).exists()][:4]
-    if gemini_api_key and reel_frames:
+    # 2. True Image-to-Image Side-by-Side Gemini Vision Comparison (2–3 real Drive ref keyframes vs 2–3 rendered keyframes)
+    selected_ref_paths = _select_diverse_keyframes(reference_keyframes, max_count=3)
+    selected_render_paths = _select_interior_rendered_keyframes(reel_frames, max_count=3)
+
+    if gemini_api_key and selected_render_paths and not selected_ref_paths:
+        msg = "No real Google Drive reference keyframes available on disk for true image-to-image side-by-side comparison."
+        hard_failures.append(msg)
+        penalties.append("MISSING_REF_KEYFRAMES")
+        issues.append(msg)
+        score_caps.append(7.5)
+    elif gemini_api_key and selected_render_paths and selected_ref_paths:
         try:
             client = make_gemini_client(gemini_api_key)
-            rendered_imgs = [Image.open(p).convert("RGB") for p in reel_frames]
-            ref_imgs = [Image.open(p).convert("RGB") for p in valid_ref_paths]
+            rendered_imgs = [Image.open(p).convert("RGB") for p in selected_render_paths]
+            ref_imgs = [Image.open(p).convert("RGB") for p in selected_ref_paths]
+            image_to_image_used = True
             lyric_texts = [str(p.get("text") or "") for p in phrases]
             prompt = (
                 "You are a ruthless senior Creative Director & Blind Parity Vision Critic for @lyrisongs.\n"
-                f"The FIRST {len(rendered_imgs)} images are keyframes sampled chronologically from OUR rendered 9:16 Reel.\n"
-                + (
-                    f"The NEXT {len(ref_imgs)} images are top benchmark keyframes sampled across our REFERENCE SET.\n"
-                    if ref_imgs
-                    else "No reference images were attached; compare strictly against master_playbook traits below.\n"
-                )
-                + f"Synthesized master_playbook traits: {master_playbook.get('synthesized_traits')}\n"
-                f"Current render_config.json: {render_config}\n"
+                "Below you are given REAL side-by-side images labeled individually:\n"
+                f"- {len(ref_imgs)} REFERENCE KEYFRAME(S) extracted directly from our downloaded Google Drive viral benchmark videos.\n"
+                f"- {len(rendered_imgs)} RENDERED KEYFRAME(S) extracted from OUR generated 9:16 Reel.\n\n"
+                "Ignore phone status bars or Instagram UI chrome on reference screen recordings.\n"
+                f"Synthesized master_playbook traits (reference only): {master_playbook.get('synthesized_traits')}\n"
+                f"Track: {(track_info or {}).get('title', 'unknown')} — {(track_info or {}).get('artist', 'unknown')} ({(track_info or {}).get('language', 'unknown')})\n"
                 f"On-screen lyrics (from {lyrics_meta.get('source', 'unknown')}): {lyric_texts}\n"
+                f"Audio-to-Lyric QA result: verified={audio_lyric_check.get('verified')}, failed={audio_lyric_check.get('failed')}, "
+                f"reason='{audio_lyric_check.get('reason', '')}'\n"
                 f"Measured specs: aspect_mode={aspect_mode}, duration={actual_dur:.2f}s, frame_motion_delta={motion_delta}, letterbox_detected={lb_detected}\n"
                 f"Deterministic hard failures so far: {hard_failures}\n\n"
-                f"BLIND PARITY & ZERO-TOLERANCE RULES (approval requires score >= {target_score}/10 AND indistinguishable_from_reference == true AND zero blocking failures):\n"
-                "- Perform a BLIND PARITY CHECK: side-by-side with the reference keyframes, could a discerning Instagram Reels editor tell ours apart as lower craft? Only set `indistinguishable_from_reference: true` if ours genuinely matches viral reference quality.\n"
-                "- ZERO TOLERANCE for letterboxing / unused black bars (must be full_9_16).\n"
-                "- ZERO TOLERANCE for garbled, repeated, or hallucinated Hindi/Punjabi/English lyrics.\n"
-                "- ZERO TOLERANCE for clipped, overlapping, crowded, or unreadable typography.\n"
-                "- Strictly grade motion/pacing energy, typography hierarchy, active-word highlight timing, color grading, and outro polish against `master_playbook`.\n"
-                f"- If `indistinguishable_from_reference` is false or score is below {target_score}, explain the exact visual gap and set `needs_code_edit: true` with concrete, surgical `code_edit_instructions` and allowlisted `target_files`.\n"
+                "CRITICAL SIDE-BY-SIDE VISUAL PARITY & HARD-FAIL RULES "
+                f"(approval requires score >= {target_score}/10 AND indistinguishable_from_reference == true AND zero blocking failures):\n"
+                "1. IMAGE-TO-IMAGE STYLE PARITY: Directly compare our RENDERED keyframes against the REFERENCE keyframes for:\n"
+                "   - collage/art layering (multi-plane cutouts, illustrated/editorial elements, framed compositions — NOT raw plain backgrounds)\n"
+                "   - textured overlays (paper grain, halftone, film burns, dust, tactile analog overlays)\n"
+                "   - editorial mixed-font script+serif typography (intentional hierarchy combining script/italic accent words + serif/sans display — NOT plain centered subtitle captions)\n"
+                "   - visual depth (foreground/midground/background separation, atmospheric lighting, shadows)\n"
+                "   - dynamic motion feel vs static slides.\n"
+                "2. HARD FAIL — FLAT STOCK B-ROLL: If our render looks like generic stock B-roll/plain AI scenery with centered static subtitle-style text "
+                "instead of layered editorial/collage motion graphics like the reference keyframes, set `looks_like_flat_stock_broll: true`, "
+                "`indistinguishable_from_reference: false`, and score `editorial_collage_layering` <= 5.5.\n"
+                "3. HARD FAIL — STATIC SUBTITLES: If our typography looks like flat centered subtitle text rather than expressive mixed-font editorial typography, "
+                "set `flat_static_subtitles: true`, `indistinguishable_from_reference: false`, and score `mixed_font_typography_and_depth` <= 5.8.\n"
+                "4. ZERO TOLERANCE for letterboxing/black bars, clipped/overlapping text, or garbled/repeated/mismatched Hindi/Punjabi/English lyrics.\n"
+                "5. Do NOT inflate scores! If a viewer could immediately tell ours is a lower-craft automated render vs the reference frames, "
+                "score honestly (typically 5–7.5 for flat stock B-roll) and set `indistinguishable_from_reference: false`.\n"
                 "- Suggest concrete safe JSON keys in `config_patch` (allowed keys ONLY: aspect_ratio_mode, cross_dissolve_sec, grain_strength, vignette_strength, glow_intensity, light_leak_opacity, scrim_opacity, font_size_scale, word_gap_em, active_word_scale, ken_burns_zoom, particle_count, outro_duration_sec, phrase_max_words, hook_micro_duration_sec).\n"
                 "- Allowed `target_files` ONLY: agents/lyric_sync.py, agents/renderer.py, agents/creative_director.py, agents/hook_specialist.py, agents/metaphor_analyst.py, remotion/src/LyricReel.tsx, remotion/src/Root.tsx, remotion/src/types.ts.\n\n"
                 "Return ONLY valid JSON:\n"
                 "{\n"
-                '  "score": 8.9,\n'
+                '  "score": 6.2,\n'
                 '  "indistinguishable_from_reference": false,\n'
-                '  "blind_parity_notes": "honest side-by-side reason why ours passes or fails blind parity",\n'
+                '  "looks_like_flat_stock_broll": true,\n'
+                '  "flat_static_subtitles": true,\n'
+                '  "has_editorial_collage_layering": false,\n'
+                '  "has_mixed_font_script_serif": false,\n'
+                '  "blind_parity_notes": "direct side-by-side comparison of REFERENCE vs RENDERED frames",\n'
                 '  "dimension_scores": {\n'
-                '    "framing_full_9_16": 9.5,\n'
-                '    "lyric_accuracy_clarity": 9.2,\n'
-                '    "motion_pacing_energy": 8.8,\n'
-                '    "typography_hierarchy_legibility": 9.0,\n'
-                '    "active_word_highlight_timing": 8.7,\n'
-                '    "color_grading_and_outro_polish": 8.9,\n'
-                '    "benchmark_blended_polish": 8.6\n'
+                '    "framing_full_9_16": 9.0,\n'
+                '    "lyric_accuracy_clarity": 7.0,\n'
+                '    "motion_pacing_energy": 6.5,\n'
+                '    "editorial_collage_layering": 4.5,\n'
+                '    "mixed_font_typography_and_depth": 5.0,\n'
+                '    "active_word_highlight_timing": 6.5,\n'
+                '    "color_grading_and_outro_polish": 7.0\n'
                 "  },\n"
                 '  "clipped_or_overlapping_text": false,\n'
                 '  "letterbox_visible": false,\n'
                 '  "garbled_or_repeated_lyrics": false,\n'
                 '  "penalties": [],\n'
                 '  "issues": [],\n'
-                '  "summary": "2-sentence brutally honest visual critique comparing against benchmarks",\n'
+                '  "summary": "2-sentence brutally honest image-to-image critique",\n'
                 '  "config_patch": {},\n'
                 '  "needs_code_edit": true,\n'
                 '  "target_files": ["remotion/src/LyricReel.tsx"],\n'
-                f'  "code_edit_instructions": "exact visual/timing/layout changes needed to reach >= {target_score}/10 blind parity"\n'
+                f'  "code_edit_instructions": "exact layering/typography/motion changes needed to reach >= {target_score}/10 true visual parity"\n'
                 "}"
             )
-            contents = [prompt, *rendered_imgs, *ref_imgs]
+            contents: list[Any] = [prompt]
+            for i, img in enumerate(ref_imgs, start=1):
+                contents.append(f"REFERENCE KEYFRAME {i}/{len(ref_imgs)} (real Google Drive viral benchmark):")
+                contents.append(img)
+            for i, img in enumerate(rendered_imgs, start=1):
+                contents.append(f"RENDERED KEYFRAME {i}/{len(rendered_imgs)} (our generated Reel to grade ruthlessly):")
+                contents.append(img)
+
             for model in gemini_model_candidates():
                 try:
                     resp = client.models.generate_content(model=model, contents=contents)
@@ -619,13 +976,59 @@ def run_vision_critic(
                     llm_dims = parsed.get("dimension_scores") or {}
                     for k in det_dims:
                         if k in llm_dims:
-                            # Use Gemini Vision score directly so true >= 9.3 parity is reachable when zero-tolerance checks pass
                             det_dims[k] = round(clamp(float(llm_dims[k]), 0.0, 10.0), 1)
                     score = round(sum(det_dims.values()) / len(det_dims), 1)
                     if target_score >= 10.0 and any(v < 10.0 for v in det_dims.values()):
                         score = min(score, 9.9)
                     blind_parity_checked = True
                     indistinguishable_from_reference = parsed.get("indistinguishable_from_reference") is True
+
+                    flat_broll_flagged = parsed.get("looks_like_flat_stock_broll") is True
+                    static_subtitles_flagged = parsed.get("flat_static_subtitles") is True
+                    has_collage_layering = parsed.get("has_editorial_collage_layering") is True
+                    has_mixed_font_typo = parsed.get("has_mixed_font_script_serif") is True
+
+                    if flat_broll_flagged:
+                        hard_failures.append(
+                            "Flat stock B-roll hard fail: render lacks layered editorial/collage motion graphics shown in reference keyframes."
+                        )
+                        penalties.append("FLAT_STOCK_BROLL_PENALTY (-2.5)")
+                        issues.append("Replace generic stock B-roll scenes with layered editorial/collage compositions and textured depth overlays.")
+                        score = round(max(0.0, score - 2.5), 1)
+                        score_caps.append(6.5)
+                        indistinguishable_from_reference = False
+                        needs_code_edit = True
+                        for tf in ("remotion/src/LyricReel.tsx", "agents/creative_director.py"):
+                            if tf not in target_files:
+                                target_files.append(tf)
+
+                    if static_subtitles_flagged:
+                        hard_failures.append(
+                            "Static subtitle hard fail: typography reads like plain centered subtitles instead of expressive mixed-font script+serif editorial design."
+                        )
+                        penalties.append("STATIC_SUBTITLES_PENALTY (-2.0)")
+                        issues.append("Upgrade typography to layered mixed-font script+serif editorial styling with kinetic staggered entrances.")
+                        score = round(max(0.0, score - 2.0), 1)
+                        score_caps.append(6.8)
+                        indistinguishable_from_reference = False
+                        needs_code_edit = True
+                        if "remotion/src/LyricReel.tsx" not in target_files:
+                            target_files.append("remotion/src/LyricReel.tsx")
+
+                    if (not has_collage_layering or not has_mixed_font_typo) and not (flat_broll_flagged or static_subtitles_flagged):
+                        missing_traits = []
+                        if not has_collage_layering:
+                            missing_traits.append("collage/art layering + textured overlays")
+                        if not has_mixed_font_typo:
+                            missing_traits.append("editorial mixed-font script+serif typography")
+                        hard_failures.append(f"Reference style layering gap: missing {', '.join(missing_traits)}.")
+                        penalties.append("STYLE_LAYERING_GAP_PENALTY (-1.5)")
+                        score = round(max(0.0, score - 1.5), 1)
+                        score_caps.append(7.5)
+                        indistinguishable_from_reference = False
+                        needs_code_edit = True
+                        if "remotion/src/LyricReel.tsx" not in target_files:
+                            target_files.append("remotion/src/LyricReel.tsx")
 
                     if parsed.get("clipped_or_overlapping_text") is True:
                         hard_failures.append("Vision Critic detected clipped or overlapping typography.")
@@ -639,6 +1042,7 @@ def run_vision_critic(
                     if parsed.get("garbled_or_repeated_lyrics") is True:
                         hard_failures.append("Vision Critic flagged garbled/repeated/hallucinated lyrics.")
                         penalties.append("GARBLED_LYRICS_PENALTY (-2.0)")
+                        score_caps.append(7.0)
                         indistinguishable_from_reference = False
 
                     penalties.extend(str(x) for x in (parsed.get("penalties") or []) if x)
@@ -665,8 +1069,8 @@ def run_vision_critic(
                             target_files = ["remotion/src/LyricReel.tsx"]
                         if not code_edit_instructions:
                             code_edit_instructions = (
-                                "Elevate Remotion motion pacing, typography hierarchy, active-word highlight glow/timing, "
-                                "color grading, and outro polish to achieve indistinguishable viral reference parity."
+                                "Replace plain backgrounds/subtitles with layered collage/editorial art direction, textured overlays, "
+                                "mixed-font script+serif typography, depth, and kinetic motion matching the reference keyframes."
                             )
 
                     summary = str(parsed.get("summary") or summary).strip()
@@ -690,7 +1094,7 @@ def run_vision_critic(
 
     if not blind_parity_checked:
         indistinguishable_from_reference = False
-        msg = "Blind Parity Check did not run (Gemini Vision unavailable)."
+        msg = "Blind Parity Check did not run (Gemini Vision or real reference keyframes unavailable)."
         hard_failures.append(msg)
         penalties.append("BLIND_PARITY_UNAVAILABLE")
         issues.append(msg)
@@ -707,9 +1111,18 @@ def run_vision_critic(
         elif not indistinguishable_from_reference:
             score = min(score, round(max(0.0, target_score - 0.1), 1))
 
+    # Apply strict hard-cap ceilings (e.g. <= 7.0 for lyric mismatch/garble, <= 6.5 flat B-roll, <= 6.8 static subtitles).
+    if score_caps:
+        score = min(score, min(score_caps))
+        indistinguishable_from_reference = False
+
     all_dims_ok = (target_score < 10.0) or all(v >= 10.0 for v in det_dims.values())
     approved = (
         (ref_videos_synthesized >= 1)
+        and image_to_image_used
+        and (not audio_lyric_check.get("failed"))
+        and (not flat_broll_flagged)
+        and (not static_subtitles_flagged)
         and (score >= target_score)
         and all_dims_ok
         and (not hard_failures)
@@ -721,6 +1134,26 @@ def run_vision_critic(
         "real_references_synthesized": {
             "passed": ref_videos_synthesized >= 1,
             "detail": f"reference_videos_synthesized={ref_videos_synthesized} (need >= 1)",
+        },
+        "image_to_image_reference_parity": {
+            "passed": image_to_image_used and blind_parity_checked,
+            "detail": f"ref_frames={len(selected_ref_paths)}, rendered_frames={len(selected_render_paths)}, side_by_side={image_to_image_used}",
+        },
+        "no_flat_stock_broll": {
+            "passed": (not flat_broll_flagged) and (not static_subtitles_flagged) and (has_collage_layering is not False) and (has_mixed_font_typo is not False),
+            "detail": (
+                f"flat_broll={flat_broll_flagged}, static_subtitles={static_subtitles_flagged}, "
+                f"collage_layering={has_collage_layering}, mixed_font_script_serif={has_mixed_font_typo}"
+            ),
+        },
+        "audio_lyric_verification": {
+            "passed": bool(audio_lyric_check.get("verified")) and not audio_lyric_check.get("failed"),
+            "detail": (
+                f"source={audio_lyric_check.get('source')}, lang={audio_lyric_check.get('detected_audio_language')}, "
+                f"conf={audio_lyric_check.get('match_confidence')}, "
+                f"note={audio_lyric_check.get('reason') or 'matched rendered audio'}"
+            ),
+            "advisory": (not audio_lyric_check.get("checked")) and (not audio_lyric_check.get("failed")),
         },
         "full_9_16_no_letterbox": {
             "passed": aspect_mode == "full_9_16" and not lb_detected,
@@ -758,7 +1191,11 @@ def run_vision_critic(
                 else (
                     "blocked (0 real reference videos synthesized)"
                     if ref_videos_synthesized < 1
-                    else ("not run (Gemini unavailable)" if not blind_parity_checked else "indistinguishable_from_reference=False")
+                    else (
+                        "blocked (missing real reference keyframes)"
+                        if not selected_ref_paths
+                        else ("not run (Gemini unavailable)" if not blind_parity_checked else "indistinguishable_from_reference=False")
+                    )
                 )
             ),
         },
@@ -771,8 +1208,9 @@ def run_vision_critic(
 
     print(
         f"[critic] Vision attempt {attempt}: score={score}/10 (target>={target_score}) "
-        f"refs={ref_videos_synthesized} blind_parity={indistinguishable_from_reference} approved={approved} "
-        f"failures={len(hard_failures)} needs_code_edit={needs_code_edit} source={source}"
+        f"refs={ref_videos_synthesized} i2i={image_to_image_used} flat_broll={flat_broll_flagged} "
+        f"audio_lyric_ok={audio_lyric_check.get('verified')} blind_parity={indistinguishable_from_reference} "
+        f"approved={approved} failures={len(hard_failures)} needs_code_edit={needs_code_edit} source={source}"
     )
     return {
         "attempt": attempt,
@@ -780,6 +1218,12 @@ def run_vision_critic(
         "target_score": target_score,
         "approved": approved,
         "reference_videos_synthesized": ref_videos_synthesized,
+        "image_to_image_used": image_to_image_used,
+        "ref_keyframes_compared": len(selected_ref_paths),
+        "rendered_keyframes_compared": len(selected_render_paths),
+        "flat_stock_broll_detected": flat_broll_flagged,
+        "static_subtitles_detected": static_subtitles_flagged,
+        "audio_lyric_verification": audio_lyric_check,
         "indistinguishable_from_reference": indistinguishable_from_reference,
         "blind_parity_checked": blind_parity_checked,
         "dimension_scores": det_dims,

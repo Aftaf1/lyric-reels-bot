@@ -433,7 +433,12 @@ def _default_tuning_for_repeated_bottleneck(
         w = round(clamp(float(cur_weights.get("motion_pacing") or 1.0) + 0.1, 0.6, 1.8), 2)
         z = round(clamp(float(cur_rd.get("ken_burns_zoom") or 1.13) + 0.03, 1.06, 1.25), 3)
         return {"playbook_weights": {"motion_pacing": w}, "recommended_render_defaults": {"ken_burns_zoom": z}}
-    elif category in {"vision_typography_hierarchy_legibility", "vision_active_word_highlight_timing"}:
+    elif category in {
+        "vision_typography_hierarchy_legibility",
+        "vision_mixed_font_typography_and_depth",
+        "vision_editorial_collage_layering",
+        "vision_active_word_highlight_timing",
+    }:
         w_key = "typography" if "typography" in category else "active_word_highlight"
         w = round(clamp(float(cur_weights.get(w_key) or 1.0) + 0.1, 0.6, 1.8), 2)
         g = round(clamp(float(cur_rd.get("glow_intensity") or 0.16) + 0.03, 0.04, 0.36), 3)

@@ -4,8 +4,8 @@
     "max_critic_retries": 2,
     "max_vision_retries": 2
   },
-  "last_bottleneck_category": "renderer_letterbox",
-  "consecutive_bottleneck_count": 2,
+  "last_bottleneck_category": "vision_editorial_collage_layering",
+  "consecutive_bottleneck_count": 1,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -748,17 +748,75 @@
       "validation_note": "py_compile + locked-guard invariants passed",
       "vision_score_at_decision": 8.1,
       "hard_failures_at_decision": 2,
-      "evaluated": false,
-      "reverted": false,
-      "outcome": "pending_next_run",
+      "evaluated": true,
+      "reverted": true,
+      "outcome": "reverted_regression",
       "executive_summary_5lines": [
         "Bootcamp round 9 remains blocked at 8.1 vision score against the 9.3 target threshold.",
         "Renderer letterboxing is the single critical bottleneck with black_bar_fraction=0.5 inflicting a -2.5 penalty.",
         "Self-coder attempts 1 through 3 failed to beat the 8.1 baseline and were cleanly rolled back.",
         "Consecutive bottleneck count reached 2 with cooldown clear, triggering an adjustment of framing playbook weight to 1.4.",
         "Human inspection of Remotion asset container scaling is required to permanently eliminate letterbox borders."
+      ],
+      "evaluated_at_utc": "2026-12-28T18:31:40.643752+00:00",
+      "next_run_vision_score": 5.4,
+      "revert_reason": "Regressed from 8.1 -> 5.4 (hard_failures 2 -> 2); restored ['data/master_playbook.json']."
+    },
+    {
+      "timestamp": "2026-12-28T18:31:50.233595+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "below_gate (5.4, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 8.1,
+        "curr_vision_score": 5.4,
+        "vision_delta": -2.7,
+        "avg_recent_vision_score": 8.9,
+        "avg_recent_plan_score": 8.65,
+        "curr_plan_score": 8.7,
+        "trend_direction": "regressing",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_editorial_collage_layering",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": 1,
+      "cooldown_active": true,
+      "reasoning": "Although vision score dropped to 5.4/10, the consecutive_bottleneck_count is 1 and cooldown_active is true, meaning no parameter edits are permitted on this run to prevent overfitting on a one-off regression.",
+      "recommended_human_action": "Improve editorial_collage_layering via assets/clips or review comparison_sheet.jpg.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "reverted_previous",
+      "validation_note": "reverted prior regression",
+      "vision_score_at_decision": 5.4,
+      "hard_failures_at_decision": 2,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "reverted_previous",
+      "executive_summary_5lines": [
+        "Run mode is bootcamp with gate status NEEDS_REVIEW and upload currently blocked.",
+        "Vision critic identified low editorial collage layering and typography styling as primary failure modes.",
+        "Consecutive bottleneck count is currently 1 with an active cooldown state.",
+        "Strict supervisor rules prevent parameter tweaks until consecutive bottlenecks reach 2 and cooldown clears.",
+        "System maintains observation mode while awaiting stabilized score trends across upcoming runs."
       ]
     }
   ],
-  "last_run_utc": "2026-12-28T17:49:05.790710+00:00"
+  "last_run_utc": "2026-12-28T18:31:50.233595+00:00"
 }

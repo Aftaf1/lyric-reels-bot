@@ -303,8 +303,5 @@
     }
   ],
   "synthesis_source": "gemini:gemini-3.5-flash-lite",
-  "duration_policy": "style_only_ignore_reference_total_duration",
-  "supervisor_weights": {
-    "framing": 1.4
-  }
+  "duration_policy": "style_only_ignore_reference_total_duration"
 }

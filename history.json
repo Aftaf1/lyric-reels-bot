@@ -325,6 +325,32 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T18:31:50.236946+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Taste",
+      "artist": "Sabrina Carpenter",
+      "song_key": "taste::sabrina carpenter",
+      "language": "English",
+      "archetype_id": "crimson_graphic_novel_noir",
+      "original_concept": "A high-contrast, razor-sharp 9:16 pop art confrontation featuring crushed cherry-red velvets, shattered ice cubes under blinding studio strobes, and witty tactile props that mimic a playful, biting late-night showdown.",
+      "palette_primary": "#FF2A5F",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 14.0,
+      "hook_duration_sec": 12.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 5.4,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

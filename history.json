@@ -123,6 +123,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T11:29:14.545106+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Gulabi Sadi",
+      "artist": "Sanju Rathod",
+      "song_key": "gulabi sadi::sanju rathod",
+      "language": "Marathi",
+      "archetype_id": "monsoon_cyan_flash_analog",
+      "original_concept": "A high-energy celebration of Maharashtrian festivity where vibrant silk weaves snap and swirl in rhythm with the dhol beats, transitioning from a stark monochrome textile studio into a burst of saturated pink and marigold golden hour joy.",
+      "palette_primary": "#FF2A85",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.7,
+      "vision_score": 9.2,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

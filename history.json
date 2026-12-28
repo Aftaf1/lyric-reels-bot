@@ -167,6 +167,28 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-28T13:52:12.140704+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Khoobsurat",
+      "artist": "Aashir Lee",
+      "song_key": "khoobsurat::aashir lee",
+      "language": "Hindi",
+      "archetype_id": "celestial_dreamscape_waveform",
+      "original_concept": "A transcendent visual journey through drifting layers of iridescent pressed botanicals and starlight captured inside floating glass prisms, mirroring the breathless realization of an ethereal beauty that is slipping through one's fingertips.",
+      "palette_primary": "#F7F1E5",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "critic_score": 8.7,
+      "vision_score": 9.2,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

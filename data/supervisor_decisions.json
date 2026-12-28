@@ -5,7 +5,7 @@
     "max_vision_retries": 2
   },
   "last_bottleneck_category": "reference_sync_missing",
-  "consecutive_bottleneck_count": 1,
+  "consecutive_bottleneck_count": 2,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -61,7 +61,62 @@
         "Vision critic explicitly flags missing real reference videos as the sole blocker for finalization.",
         "Human intervention required to supply reference .mp4 assets to enable publishing clearance."
       ]
+    },
+    {
+      "timestamp": "2026-12-28T13:52:12.139493+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "blocked (0 refs baseline)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "blocked (9.2, 0 refs)"
+      },
+      "score_trends": {
+        "recent_count": 8,
+        "prev_vision_score": 9.2,
+        "curr_vision_score": 9.2,
+        "vision_delta": 0.0,
+        "avg_recent_vision_score": 9.38,
+        "avg_recent_plan_score": 8.71,
+        "curr_plan_score": 8.7,
+        "trend_direction": "flat",
+        "recent_gate_statuses": [
+          "FINALIZED — Reference Parity Reached (Upload Error)",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "reference_synthesizer",
+      "bottleneck_category": "reference_sync_missing",
+      "bottleneck_severity": "critical",
+      "consecutive_bottleneck_count": 2,
+      "runs_since_last_edit": null,
+      "cooldown_active": false,
+      "reasoning": "Despite elite vision scores averaging 9.38, the pipeline remains blocked from finalization due to zero synthesized reference videos. Parameter tweaks cannot bypass foundational reference parity requirements.",
+      "recommended_human_action": "Add >=1 real .mp4 to assets/references/ or configure REF_DRIVE_FOLDER_URL.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "streak=2, no safe non-locked edit applicable",
+      "vision_score_at_decision": 9.2,
+      "hard_failures_at_decision": 1,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "1. Vision critic performance remains stellar, averaging 9.38 across recent runs.",
+        "2. However, reference_videos_synthesized stands at 0, strictly blocking finalization and upload.",
+        "3. Parameter adjustments are withheld as the bottleneck is strictly an external asset requirement.",
+        "4. Human action required: ingest real .mp4 files into assets/references/ to satisfy parity gates.",
+        "5. Once references are integrated, the pipeline is fully poised to achieve automated publishing."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T12:30:36.628495+00:00"
+  "last_run_utc": "2026-12-28T13:52:12.139493+00:00"
 }

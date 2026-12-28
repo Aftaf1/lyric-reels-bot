@@ -11,9 +11,9 @@ Pipeline:
       -> renderer.master_audio + lyric_sync (Faster-Whisper word-level sync)
       -> Render + Vision Critic + Blind Parity + Auto-Tune / Self-Coder retry loop (target >= 9.3)
       -> comparison_sheet.jpg + data/pipeline_state.json + $GITHUB_STEP_SUMMARY
-      -> Hard Instagram Publish Gate (strictly blocked unless pipeline_state.finalized=true,
-         DRY_RUN=false, IG creds set, pre-render approved, AND Vision Critic approved >= 9.3
-         with indistinguishable_from_reference=true and zero hard failures)
+      -> Hard Instagram Publish Gate (strictly blocked unless reference_videos_synthesized >= 1,
+         pipeline_state.finalized=true, DRY_RUN=false, IG creds set, pre-render approved, AND
+         Vision Critic approved >= 9.3 with indistinguishable_from_reference=true and zero hard failures)
 """
 
 from __future__ import annotations
@@ -702,8 +702,10 @@ def main() -> int:
         best_render_result.setdefault("video", {})["path"] = str(output_video)
         best_render_result["props_path"] = str(props_path)
 
+        ref_videos_synthesized = int(master_playbook.get("source_count") or 0)
         vision_gate_ok = (
-            bool(best_vision.get("approved"))
+            ref_videos_synthesized >= 1
+            and bool(best_vision.get("approved"))
             and float(best_vision.get("score") or 0.0) >= VISION_TARGET_SCORE
             and (best_vision.get("indistinguishable_from_reference") is True)
             and not (best_vision.get("hard_failures") or [])
@@ -716,10 +718,11 @@ def main() -> int:
         pipeline_state["last_run_utc"] = datetime.now(timezone.utc).isoformat()
         pipeline_state["last_run_mode"] = run_mode
         pipeline_state["last_blind_parity"] = bool(best_vision.get("indistinguishable_from_reference"))
+        pipeline_state["reference_videos_synthesized"] = ref_videos_synthesized
         newly_finalized = False
         if run_mode == "bootcamp":
             pipeline_state["bootcamp_rounds"] = int(pipeline_state.get("bootcamp_rounds") or 0) + 1
-            if vision_gate_ok and not pipeline_state.get("finalized"):
+            if vision_gate_ok and ref_videos_synthesized >= 1 and not pipeline_state.get("finalized"):
                 pipeline_state["finalized"] = True
                 pipeline_state["finalized_at_utc"] = datetime.now(timezone.utc).isoformat()
                 newly_finalized = True
@@ -730,7 +733,8 @@ def main() -> int:
         save_json(PIPELINE_STATE_PATH, pipeline_state)
         print(
             f"[main] Updated {PIPELINE_STATE_PATH}: finalized={pipeline_state['finalized']} "
-            f"best_score={pipeline_state['best_score']} bootcamp_rounds={pipeline_state['bootcamp_rounds']}"
+            f"best_score={pipeline_state['best_score']} refs={ref_videos_synthesized} "
+            f"bootcamp_rounds={pipeline_state['bootcamp_rounds']}"
         )
 
         config_diff = {k: v for k, v in winning_render_config.items() if initial_render_config.get(k) != v}
@@ -739,6 +743,7 @@ def main() -> int:
             "run_mode": run_mode,
             "finalized": bool(pipeline_state.get("finalized")),
             "newly_finalized": newly_finalized,
+            "reference_videos_synthesized": ref_videos_synthesized,
             "bootcamp_rounds": int(pipeline_state.get("bootcamp_rounds") or 0),
             "improved": bool(config_diff or all_code_files),
             "config_changed": bool(config_diff),
@@ -763,7 +768,7 @@ def main() -> int:
                 "song_title": track_info.get("title", ""),
                 "artist": track_info.get("artist", ""),
                 "aspect_ratio_mode": creative_plan.get("aspect_ratio_mode", "full_9_16"),
-                "ref_count": int(master_playbook.get("source_count") or 0),
+                "ref_count": ref_videos_synthesized,
                 "score": best_vision.get("score"),
                 "approved": bool(vision_gate_ok),
                 "finalized": bool(newly_finalized),
@@ -776,7 +781,13 @@ def main() -> int:
         full_caption = f"{hook_plan.get('caption', '')}\n\n{' '.join(hook_plan.get('hashtags') or [])}".strip()
 
         if run_mode == "bootcamp":
-            if newly_finalized and vision_gate_ok:
+            if ref_videos_synthesized < 1:
+                gate_status = "NEEDS_REVIEW — Upload Blocked"
+                gate_reason = (
+                    f"Bootcamp round {pipeline_state['bootcamp_rounds']}: "
+                    f"reference_videos_synthesized={ref_videos_synthesized} (baseline; need >= 1 real reference video to finalize/publish)"
+                )
+            elif newly_finalized and vision_gate_ok:
                 if ig_user_id and ig_access_token:
                     try:
                         print("[bootcamp] Parity reached (finalized=true) — publishing winning Reel to Instagram immediately...")
@@ -792,7 +803,7 @@ def main() -> int:
                         gate_status = "FINALIZED — Reference Parity Reached & PUBLISHED"
                         gate_reason = (
                             f"Bootcamp round {pipeline_state['bootcamp_rounds']} hit {best_vision.get('score')}/10 "
-                            "with indistinguishable_from_reference=True and published immediately to Instagram"
+                            f"with refs={ref_videos_synthesized} and indistinguishable_from_reference=True — published immediately to Instagram"
                         )
                     except Exception as exc:  # noqa: BLE001
                         gate_status = "FINALIZED — Reference Parity Reached (Upload Error)"
@@ -804,21 +815,28 @@ def main() -> int:
                     gate_status = "FINALIZED — Reference Parity Reached"
                     gate_reason = (
                         f"Bootcamp round {pipeline_state['bootcamp_rounds']} hit {best_vision.get('score')}/10 "
-                        "with indistinguishable_from_reference=True (IG creds unset — skipped immediate publish)"
+                        f"with refs={ref_videos_synthesized} and indistinguishable_from_reference=True (IG creds unset — skipped immediate publish)"
                     )
             elif pipeline_state.get("finalized") and vision_gate_ok:
                 gate_status = "FINALIZED — Reference Parity Reached"
                 gate_reason = (
                     f"Bootcamp round {pipeline_state['bootcamp_rounds']} hit {best_vision.get('score')}/10 "
-                    "with indistinguishable_from_reference=True"
+                    f"with refs={ref_videos_synthesized} and indistinguishable_from_reference=True"
                 )
             else:
                 gate_status = "NEEDS_REVIEW — Upload Blocked"
                 gate_reason = (
                     f"Bootcamp round {pipeline_state['bootcamp_rounds']}: score={best_vision.get('score')}/10 "
-                    f"(need >= {VISION_TARGET_SCORE}), blind_parity={best_vision.get('indistinguishable_from_reference')}"
+                    f"(need >= {VISION_TARGET_SCORE}), refs={ref_videos_synthesized}, "
+                    f"blind_parity={best_vision.get('indistinguishable_from_reference')}"
                 )
             print(f"[bootcamp] {gate_status}: {gate_reason}")
+        elif ref_videos_synthesized < 1:
+            gate_status = "NEEDS_REVIEW — Upload Blocked"
+            gate_reason = (
+                f"reference_videos_synthesized={ref_videos_synthesized} (baseline; need >= 1 real reference video before finalizing or publishing)"
+            )
+            print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
         elif not pipeline_state.get("finalized"):
             gate_status = "NEEDS_REVIEW — Upload Blocked"
             gate_reason = (
@@ -829,7 +847,7 @@ def main() -> int:
             gate_status = "NEEDS_REVIEW — Upload Blocked"
             gate_reason = (
                 f"Vision Critic score={best_vision.get('score')}/10 (need >= {VISION_TARGET_SCORE}), "
-                f"blind_parity={best_vision.get('indistinguishable_from_reference')}, "
+                f"refs={ref_videos_synthesized}, blind_parity={best_vision.get('indistinguishable_from_reference')}, "
                 f"hard failures={best_vision.get('hard_failures')}"
             )
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
@@ -840,14 +858,14 @@ def main() -> int:
         elif dry_run:
             gate_status = "APPROVED (DRY_RUN)"
             gate_reason = (
-                f"DRY_RUN=true; finalized=true & Vision score={best_vision.get('score')}/10 "
+                f"DRY_RUN=true; finalized=true, refs={ref_videos_synthesized} & Vision score={best_vision.get('score')}/10 "
                 "with blind_parity=True passed gate"
             )
             print(f"[instagram] {gate_status} — skipping upload. Artifact ready at {output_video}.")
         elif not ig_user_id or not ig_access_token:
             gate_status = "APPROVED (No IG Creds)"
             gate_reason = (
-                f"IG credentials unset; finalized=true & Vision score={best_vision.get('score')}/10 "
+                f"IG credentials unset; finalized=true, refs={ref_videos_synthesized} & Vision score={best_vision.get('score')}/10 "
                 "with blind_parity=True passed gate"
             )
             print(f"[instagram] {gate_status} — skipping upload. Artifact ready at {output_video}.")

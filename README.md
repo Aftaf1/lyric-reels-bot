@@ -14,10 +14,10 @@ Starts with:
   - Exits immediately if `finalized` is already `true`.
   - Forces `DRY_RUN=true` on non-finalized rounds (never publishes below parity).
   - Runs the full Vision Critic (`>= 9.3/10` + Blind Parity Check) and `self_coder.py` retry/rollback loop, increments `bootcamp_rounds`, updates `best_score`, and commits winning changes back to `main`.
-  - On the exact round where `approved == true` (`>= 9.3/10` AND `indistinguishable_from_reference == true`) flips `finalized` to `true`, immediately publishes that winning `output/reel.mp4` to Instagram (if IG credentials are set) and logs `FINALIZED — Reference Parity Reached` in `$GITHUB_STEP_SUMMARY`.
+  - On the exact round where `approved == true` (`reference_videos_synthesized >= 1`, `>= 9.3/10`, AND `indistinguishable_from_reference == true`) flips `finalized` to `true`, immediately publishes that winning `output/reel.mp4` to Instagram (if IG credentials are set) and logs `FINALIZED — Reference Parity Reached` in `$GITHUB_STEP_SUMMARY`.
 - **Phase 2 — Daily Publishing (`0 13 * * *` / `18:30 IST`):**
   - Runs `agents/viral_scout.py` (strict `8.8/10` reference style gate + engagement filter) to merge genuinely stronger traits into `data/master_playbook.json` and log seen URLs in `data/watchlist.json`, and checks `REF_DRIVE_FOLDER_URL` for new reference videos.
-  - Allows Instagram publishing only when `finalized == true`, `DRY_RUN=false`, IG creds are set, pre-render score `>= 8.0`, and Vision Critic `approved == true` (`>= 9.3/10`, `indistinguishable_from_reference == true`, zero hard failures).
+  - Allows Instagram publishing only when `reference_videos_synthesized >= 1`, `finalized == true`, `DRY_RUN=false`, IG creds are set, pre-render score `>= 8.0`, and Vision Critic `approved == true` (`>= 9.3/10`, `indistinguishable_from_reference == true`, zero hard failures).
 
 ## Key Files & Directories
 

@@ -670,6 +670,17 @@ def run_vision_critic(
         except Exception as exc:  # noqa: BLE001
             print(f"[critic] Gemini Vision critic skipped ({exc}); using deterministic checks.")
 
+    ref_videos_synthesized = int((master_playbook or {}).get("source_count") or 0)
+    if ref_videos_synthesized < 1:
+        indistinguishable_from_reference = False
+        msg = (
+            f"No real reference videos synthesized (reference_videos_synthesized={ref_videos_synthesized}, need >= 1) "
+            "— baseline mode cannot approve, finalize, or publish."
+        )
+        hard_failures.append(msg)
+        penalties.append("NO_REAL_REFERENCES")
+        issues.append(msg)
+
     if not blind_parity_checked:
         indistinguishable_from_reference = False
         msg = "Blind Parity Check did not run (Gemini Vision unavailable)."
@@ -678,7 +689,11 @@ def run_vision_critic(
         issues.append(msg)
 
     if hard_failures:
-        non_parity_failures = [f for f in hard_failures if not f.startswith("Blind Parity Check")]
+        non_parity_failures = [
+            f
+            for f in hard_failures
+            if not f.startswith(("Blind Parity Check", "No real reference videos"))
+        ]
         if non_parity_failures:
             score = min(score, 8.1)
             indistinguishable_from_reference = False
@@ -686,10 +701,20 @@ def run_vision_critic(
             score = min(score, round(max(0.0, target_score - 0.1), 1))
 
     all_dims_ok = (target_score < 10.0) or all(v >= 10.0 for v in det_dims.values())
-    approved = (score >= target_score) and all_dims_ok and (not hard_failures) and (indistinguishable_from_reference is True)
+    approved = (
+        (ref_videos_synthesized >= 1)
+        and (score >= target_score)
+        and all_dims_ok
+        and (not hard_failures)
+        and (indistinguishable_from_reference is True)
+    )
 
     # Backfill post-render checks dict for crisp report display
     post_checks = {
+        "real_references_synthesized": {
+            "passed": ref_videos_synthesized >= 1,
+            "detail": f"reference_videos_synthesized={ref_videos_synthesized} (need >= 1)",
+        },
         "full_9_16_no_letterbox": {
             "passed": aspect_mode == "full_9_16" and not lb_detected,
             "detail": f"mode={aspect_mode}, black_bar_fraction={lb_frac}",
@@ -723,7 +748,11 @@ def run_vision_critic(
             "detail": (
                 "indistinguishable_from_reference=True"
                 if indistinguishable_from_reference
-                else ("not run (Gemini unavailable)" if not blind_parity_checked else "indistinguishable_from_reference=False")
+                else (
+                    "blocked (0 real reference videos synthesized)"
+                    if ref_videos_synthesized < 1
+                    else ("not run (Gemini unavailable)" if not blind_parity_checked else "indistinguishable_from_reference=False")
+                )
             ),
         },
         "word_sync_source": {
@@ -735,7 +764,7 @@ def run_vision_critic(
 
     print(
         f"[critic] Vision attempt {attempt}: score={score}/10 (target>={target_score}) "
-        f"blind_parity={indistinguishable_from_reference} approved={approved} "
+        f"refs={ref_videos_synthesized} blind_parity={indistinguishable_from_reference} approved={approved} "
         f"failures={len(hard_failures)} needs_code_edit={needs_code_edit} source={source}"
     )
     return {
@@ -743,6 +772,7 @@ def run_vision_critic(
         "score": score,
         "target_score": target_score,
         "approved": approved,
+        "reference_videos_synthesized": ref_videos_synthesized,
         "indistinguishable_from_reference": indistinguishable_from_reference,
         "blind_parity_checked": blind_parity_checked,
         "dimension_scores": det_dims,
@@ -949,6 +979,7 @@ def format_critic_report(
         lines.append("Status: PENDING (not rendered yet)")
     else:
         lines.append(f"Final Vision Score: {post_render.get('score')}/10 ({post_render.get('source')})")
+        lines.append(f"Reference Videos Synthesized: {post_render.get('reference_videos_synthesized', 'n/a')} (need >= 1)")
         lines.append(f"Blind Parity (indistinguishable_from_reference): {post_render.get('indistinguishable_from_reference')}")
         lines.append(f"Final Approved: {post_render.get('approved')}")
         vdims = post_render.get("dimension_scores") or {}

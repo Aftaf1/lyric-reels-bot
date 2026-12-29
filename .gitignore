@@ -30,3 +30,5 @@ references/.tmp/
 !references/*.mp4
 !assets/clips/*.mp4
 !assets/references/*.mp4
+!assets/trending_ref/*.mp4
+!assets/sfx/*.wav

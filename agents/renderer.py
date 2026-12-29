@@ -769,6 +769,41 @@ def _insert_dimensions(vw: int, vh: int, cutout_shape: str) -> tuple[int, int]:
     return w, h
 
 
+def _load_local_cutouts(cutouts_dir: Path) -> list[Path]:
+    """Return sorted usable transparent PNG/WebP/image cutouts from assets/cutouts/."""
+    if not cutouts_dir or not cutouts_dir.exists():
+        return []
+    return sorted(
+        p
+        for p in cutouts_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in {".png", ".webp", ".jpg", ".jpeg"} and p.stat().st_size > 1_000
+    )
+
+
+def _composite_cutout_on_archival(
+    cutout_path: Path,
+    palette: dict,
+    shot_idx: int,
+    perspective: str,
+    target_w: int,
+    target_h: int,
+) -> Image.Image:
+    """Composite a local cutout over a textured archival plate so fallback scenes remain layered and never blank."""
+    base = _procedural_archival_scene(palette, shot_idx, perspective, target_w, target_h).convert("RGBA")
+    with Image.open(cutout_path) as raw:
+        fg = raw.convert("RGBA")
+    max_w = int(target_w * 0.78)
+    max_h = int(target_h * 0.72)
+    scale = min(max_w / max(1, fg.width), max_h / max(1, fg.height))
+    nw = max(1, int(round(fg.width * scale)))
+    nh = max(1, int(round(fg.height * scale)))
+    fg = fg.resize((nw, nh), Image.Resampling.LANCZOS)
+    px = (target_w - nw) // 2
+    py = int((target_h - nh) * 0.46)
+    base.alpha_composite(fg, dest=(px, py))
+    return base.convert("RGB")
+
+
 def _prepare_dropin_video_clips(
     clips_dir: Path,
     shots: list[dict],
@@ -895,6 +930,7 @@ def _prepare_artwork_scenes(
     unsplash_key: str = "",
     pexels_key: str = "",
     frame_style: str = "ornate_gold",
+    cutouts_dir: Path = Path("assets/cutouts"),
 ) -> tuple[list[dict[str, Any]], str]:
     target_w = int(round(vw * BG_HEADROOM))
     target_h = int(round(vh * BG_HEADROOM))
@@ -911,6 +947,8 @@ def _prepare_artwork_scenes(
     used_external_ids: set[str] = set()
     museum_cache: dict[str, list[tuple[Image.Image, str]]] = {}
     prepared_base_shots: dict[int, tuple[Image.Image, str, str, Optional[Image.Image], str]] = {}
+    local_cutouts = _load_local_cutouts(cutouts_dir)
+    cf_rate_limited = False
 
     def bump(tag: str) -> None:
         source_counts[tag] = source_counts.get(tag, 0) + 1
@@ -957,7 +995,7 @@ def _prepare_artwork_scenes(
             continue
 
         # 1. Primary background plane: Cloudflare FLUX (enriched for archival collage depth)
-        if cf_account_id and cf_api_token:
+        if cf_account_id and cf_api_token and not cf_rate_limited:
             url = f"https://api.cloudflare.com/client/v4/accounts/{cf_account_id}/ai/run/{model_name}"
             headers = {"Authorization": f"Bearer {cf_api_token}", "Content-Type": "application/json"}
             prompt_str = str(shot["flux_prompt"])
@@ -973,6 +1011,13 @@ def _prepare_artwork_scenes(
                 try:
                     print(f"[renderer] FLUX shot {shot['index']}/{len(shots)} ({fw}x{fh}, try {attempt_idx + 1})...")
                     resp = requests.post(url, headers=headers, json=payload, timeout=120)
+                    if resp.status_code == 429:
+                        cf_rate_limited = True
+                        print(
+                            f"[renderer] FLUX shot {shot['index']} hit HTTP 429 rate limit; "
+                            "skipping FLUX for remaining shots and falling back to Unsplash / local cutouts / archival plates."
+                        )
+                        break
                     if resp.status_code == 400 and attempt_idx == 0:
                         continue
                     resp.raise_for_status()
@@ -995,13 +1040,20 @@ def _prepare_artwork_scenes(
                     bg_source = "cloudflare_flux"
                     break
                 except Exception as exc:  # noqa: BLE001
+                    if "429" in str(exc):
+                        cf_rate_limited = True
+                        print(
+                            f"[renderer] FLUX shot {shot['index']} rate-limited ({exc}); "
+                            "falling back to Unsplash / local cutouts / archival plates."
+                        )
+                        break
                     if attempt_idx == 1:
-                        print(f"[renderer] FLUX shot {shot['index']} failed ({exc}); trying editorial/museum fallback.")
+                        print(f"[renderer] FLUX shot {shot['index']} failed ({exc}); trying editorial/museum/cutout fallback.")
 
-        # 2. Optional Unsplash / Pexels editorial stock (only when API keys are set)
+        # 2. Secondary fallback: UNSPLASH_ACCESS_KEY (and optional PEXELS_API_KEY) in any asset mode
         editorial_pool: list[tuple[Image.Image, str]] = []
-        if use_collage and (unsplash_key or pexels_key):
-            need_editorial = 2 if img is None else 1
+        if (unsplash_key or pexels_key) and (img is None or (use_collage and insert_raw is None)):
+            need_editorial = (2 if use_collage else 1) if img is None else 1
             editorial_pool = _fetch_editorial_stock_image(
                 query,
                 unsplash_key=unsplash_key,
@@ -1014,7 +1066,7 @@ def _prepare_artwork_scenes(
                 used_external_ids.add(cand_uid)
                 img = _cover_crop(cand_img, target_w, target_h)
                 bg_source = cand_uid.split(":")[0]
-            if editorial_pool:
+            if use_collage and insert_raw is None and editorial_pool:
                 ins_img, ins_uid = editorial_pool.pop(0)
                 used_external_ids.add(ins_uid)
                 insert_raw = ins_img
@@ -1041,11 +1093,34 @@ def _prepare_artwork_scenes(
                 insert_raw = ins_img
                 insert_source = ins_uid.split(":")[0]
 
-        # 4. Strict check or upgraded offline archival fallback
+        # 4. Local cutouts fallback (assets/cutouts/*.png|webp|jpg) before procedural archival canvas
+        if local_cutouts and (img is None or (use_collage and insert_raw is None)):
+            if img is None:
+                cut_path = local_cutouts[idx % len(local_cutouts)]
+                try:
+                    img = _composite_cutout_on_archival(
+                        cut_path, palette, shot["index"], shot.get("camera_perspective", "extreme_close_up"), target_w, target_h
+                    )
+                    bg_source = "local_cutout"
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[renderer] Local cutout background failed for {cut_path.name}: {exc}")
+            if use_collage and insert_raw is None:
+                ins_cut_path = local_cutouts[(idx + 1) % len(local_cutouts)]
+                try:
+                    with Image.open(ins_cut_path) as raw_cut:
+                        rgba_cut = raw_cut.convert("RGBA")
+                        plate_bg = Image.new("RGBA", rgba_cut.size, (*parse_hex_color(palette.get("bg", "#0D0B0E")), 255))
+                        plate_bg.alpha_composite(rgba_cut)
+                        insert_raw = plate_bg.convert("RGB")
+                        insert_source = "local_cutout"
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[renderer] Local cutout insert failed for {ins_cut_path.name}: {exc}")
+
+        # 5. Strict check or upgraded offline archival fallback (guarantees a scene is never blank)
         if img is None:
             if strict_visuals:
                 raise RuntimeError(
-                    f"No remote artwork available for shot {shot['index']} (STRICT_VISUALS=true)."
+                    f"No remote artwork or local cutout available for shot {shot['index']} (STRICT_VISUALS=true)."
                 )
             img = _procedural_archival_scene(
                 palette, shot["index"], shot.get("camera_perspective", "extreme_close_up"), target_w, target_h
@@ -1187,6 +1262,7 @@ def run(
     reuse_existing_media: bool = False,
     drive_blueprint: Optional[dict[str, Any]] = None,
     viral_blueprint: Optional[dict[str, Any]] = None,
+    cutouts_dir: Path = Path("assets/cutouts"),
 ) -> dict:
     """Prepare media assets & word-synced props and render output/reel.mp4 with Remotion."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1349,6 +1425,7 @@ def run(
                 unsplash_key=unsplash_key,
                 pexels_key=pexels_key,
                 frame_style=frame_style,
+                cutouts_dir=cutouts_dir,
             )
         save_json(
             media_meta_path,

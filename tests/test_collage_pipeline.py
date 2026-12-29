@@ -391,13 +391,100 @@ class CollageScenePipelineTest(unittest.TestCase):
         self.assertLess(idx_lyrics, idx_frame)
 
         # Outro watermark fix intact across all aspect modes and foreground frame
-        self.assertIn("const hidePersistentChrome = outroOpacity > 0.02 || watermarkOpacity <= 0.01;", src)
+        self.assertIn("const hidePersistentChrome = outroOpacity > 0.01 || t >= outroStart - 0.02;", src)
+        self.assertGreaterEqual(src.count("!hidePersistentChrome && outroOpacity <= 0.005"), 4)
         self.assertGreaterEqual(src.count("!hidePersistentChrome"), 5)
 
         # Ensure no conditional useMemo hook inside PhraseTypography
         phrase_start = src.index("const PhraseTypography:")
         phrase_end = src.index("const RotatePhoneBadge:")
         self.assertNotIn("useMemo(", src[phrase_start:phrase_end])
+
+    def test_flux_429_short_circuits_and_falls_back_to_unsplash(self) -> None:
+        unsplash_bg = Image.open(BytesIO(_make_jpeg_bytes(420, 620, (80, 55, 45))))
+        with tempfile.TemporaryDirectory() as tmp:
+            media_dir = Path(tmp)
+            resp_429 = _mock_response(429, json_data={"errors": [{"message": "Rate limit exceeded"}]})
+            with (
+                patch("agents.renderer.requests.post", return_value=resp_429) as mock_post,
+                patch(
+                    "agents.renderer._fetch_editorial_stock_image",
+                    return_value=[(unsplash_bg, "unsplash:u1")],
+                ) as mock_ed,
+                patch("agents.renderer._fetch_public_domain_museum_art", return_value=[]),
+            ):
+                scenes, source = renderer._prepare_artwork_scenes(
+                    self._sample_shots(),
+                    {"color_palette": SAMPLE_PALETTE},
+                    cf_account_id="acct",
+                    cf_api_token="tok",
+                    vw=360,
+                    vh=640,
+                    fw=576,
+                    fh=1024,
+                    media_dir=media_dir,
+                    asset_mode="artwork",
+                    unsplash_key="u-secret",
+                    cutouts_dir=media_dir / "no_cutouts",
+                )
+            # Only 1 FLUX request across 2 shots because 429 short-circuits immediately
+            self.assertEqual(mock_post.call_count, 1)
+            self.assertGreaterEqual(mock_ed.call_count, 1)
+            self.assertEqual(scenes[0]["assetSource"], "unsplash")
+            self.assertIn("unsplash:", source)
+            self.assertTrue((media_dir / "scene_0.jpg").exists())
+            self.assertTrue((media_dir / "scene_1.jpg").exists())
+
+    def test_local_cutouts_fallback_composites_non_blank_collage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            media_dir = tdir / "media"
+            media_dir.mkdir(parents=True, exist_ok=True)
+            cutouts_dir = tdir / "cutouts"
+            cutouts_dir.mkdir(parents=True, exist_ok=True)
+            cut_img = Image.new("RGBA", (320, 400), (0, 0, 0, 0))
+            for y in range(60, 340):
+                for x in range(80, 240):
+                    cut_img.putpixel((x, y), (220, 185, 110, 235))
+            cut_img.save(cutouts_dir / "sample_cutout.png", format="PNG")
+
+            with (
+                patch("agents.renderer._fetch_public_domain_museum_art", return_value=[]),
+                patch("agents.renderer._fetch_editorial_stock_image", return_value=[]),
+            ):
+                scenes, source = renderer._prepare_artwork_scenes(
+                    self._sample_shots()[:1],
+                    {"color_palette": SAMPLE_PALETTE},
+                    cf_account_id="",
+                    cf_api_token="",
+                    vw=360,
+                    vh=640,
+                    fw=576,
+                    fh=1024,
+                    media_dir=media_dir,
+                    asset_mode="collage_editorial",
+                    cutouts_dir=cutouts_dir,
+                )
+            self.assertIn("local_cutout:1", source)
+            self.assertEqual(scenes[0]["assetSource"], "local_cutout+local_cutout")
+            self.assertTrue((media_dir / "scene_0.jpg").exists())
+            self.assertTrue((media_dir / "insert_0.jpg").exists())
+
+    def test_starter_assets_and_readmes_exist(self) -> None:
+        required = [
+            ROOT / "assets" / "textures" / "film_grain_overlay.png",
+            ROOT / "assets" / "textures" / "warm_light_leak.png",
+            ROOT / "assets" / "textures" / "torn_edge_vignette.png",
+            ROOT / "assets" / "sfx" / "whoosh.wav",
+            ROOT / "assets" / "sfx" / "riser.wav",
+            ROOT / "assets" / "sfx" / "paper_flip.wav",
+            ROOT / "assets" / "sfx" / "sub_hit.wav",
+            ROOT / "assets" / "cutouts" / "README.md",
+            ROOT / "assets" / "trending_ref" / "README.md",
+        ]
+        for path in required:
+            self.assertTrue(path.exists(), f"Missing starter asset: {path}")
+            self.assertGreater(path.stat().st_size, 100, f"Starter asset unexpectedly tiny: {path}")
 
 
 if __name__ == "__main__":

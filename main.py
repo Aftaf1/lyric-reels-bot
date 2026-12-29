@@ -428,11 +428,15 @@ def main() -> int:
         reference_keyframes: list[str] = list(synth_result.get("reference_keyframes") or [])
         reference_videos: list[str] = list(synth_result.get("reference_videos") or [])
 
-        # 1b. Viral Reel Scout (daily cron only, strict 8.8/10 style gate)
+        # 1b. Viral Reel Scout (full style-gate in daily mode; cache_only backfill whenever trending_ref cache is empty)
         scout_summary: dict[str, Any] = {}
         scout_code_files: list[str] = []
-        if run_mode == "daily":
-            print("\n=== Step 1b/8: viral_scout (8.8/10 style gate) ===")
+        existing_trending_path, existing_trending_meta = viral_scout.load_cached_trending_reel()
+        should_run_scout = (run_mode == "daily") or (existing_trending_path is None)
+        if should_run_scout:
+            cache_only_mode = run_mode != "daily"
+            mode_label = "cache-fill <=20s trending slice" if cache_only_mode else "8.8/10 style gate"
+            print(f"\n=== Step 1b/8: viral_scout ({mode_label}) ===")
             try:
                 scout_summary = viral_scout.run(
                     watchlist_path=watchlist_path,
@@ -444,6 +448,7 @@ def main() -> int:
                     yt_cookies=yt_cookies,
                     apify_token=apify_token,
                     scrapfly_key=scrapfly_key,
+                    cache_only=cache_only_mode,
                 )
                 if scout_summary.get("playbook_updated"):
                     master_playbook = load_json(master_playbook_path, default=master_playbook) or master_playbook
@@ -453,7 +458,7 @@ def main() -> int:
                 if "agents/renderer.py" in scout_code_files:
                     renderer = importlib.reload(renderer)
             except Exception as exc:  # noqa: BLE001
-                print(f"[main] viral_scout failed gracefully (continuing daily Reel): {exc}")
+                print(f"[main] viral_scout failed gracefully (continuing Reel): {exc}")
                 scout_summary = {"discovery_source": "error", "error": str(exc), "discovered_count": 0, "accepted": [], "discarded": []}
 
         # Resolve cached/fresh <=20s trending Reel slice for Viral/Retention Parity benchmarking
@@ -463,16 +468,21 @@ def main() -> int:
         if scout_trending_raw and Path(scout_trending_raw).exists():
             trending_video_path = Path(scout_trending_raw)
             trending_video_meta = dict(scout_summary.get("trending_video_meta") or {})
+        elif existing_trending_path is not None and existing_trending_path.exists():
+            trending_video_path = existing_trending_path
+            trending_video_meta = dict(existing_trending_meta or {})
         else:
             trending_video_path, trending_video_meta = viral_scout.load_cached_trending_reel()
         if trending_video_path:
             print(f"[main] Using cached trending Reel slice for retention parity: {trending_video_path}")
         else:
             raw_reason = str(trending_video_meta.get("missing_reason") or ".cache/trending_ref/ is empty/missing.")
-            if run_mode != "daily":
+            if scout_summary.get("rate_limited") or scout_summary.get("login_blocked"):
+                raw_reason = f"{raw_reason} — Instagram blocked/rate-limited during scout."
+            elif run_mode != "daily":
                 raw_reason = (
-                    f"{raw_reason} — viral_scout only runs in `daily` mode; "
-                    "add a <=20s .mp4 to assets/trending_ref/ or run a daily sync with APIFY_TOKEN/SCRAPFLY_KEY."
+                    f"{raw_reason} — cache-fill attempt found no downloadable clip; "
+                    "add a <=20s .mp4 to assets/trending_ref/ or configure APIFY_TOKEN/SCRAPFLY_KEY."
                 )
             trending_video_meta["missing_reason"] = raw_reason
             print(f"[main] WARNING: Trending Reel cache unavailable for Viral/Retention Parity: {raw_reason}")

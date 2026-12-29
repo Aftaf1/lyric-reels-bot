@@ -359,5 +359,173 @@ class HardCutAndParallaxTests(unittest.TestCase):
         self.assertIn("bg: rawPalette.bg || bpPal?.bg", tsx)
 
 
+class ViralRefCacheAndWorkflowTests(unittest.TestCase):
+    def test_viral_scout_cache_only_populates_trending_cache_without_mutating_watchlist(self) -> None:
+        import shutil
+        import subprocess
+        from agents import viral_scout
+
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if not ffmpeg_bin:
+            self.skipTest("ffmpeg unavailable")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wl_path = root / "watchlist.json"
+            pb_path = root / "master_playbook.json"
+            cache_dir = root / ".cache" / "trending_ref"
+            wl_init = {"niche_queries": ["hindi aesthetic lyric reel"], "seen_urls": []}
+            pb_init = {"version": 1, "source_count": 1, "synthesized_traits": {}}
+            wl_path.write_text(json.dumps(wl_init), encoding="utf-8")
+            pb_path.write_text(json.dumps(pb_init), encoding="utf-8")
+
+            src_mp4 = root / "cand.mp4"
+            subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-nostats",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=s=320x568:r=12:d=3",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "aevalsrc='0.3*sin(2*PI*440*t)':s=22050:d=3",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    str(src_mp4),
+                ],
+                check=True,
+            )
+
+            with (
+                mock.patch.object(
+                    viral_scout,
+                    "_discover_via_web_search",
+                    return_value=[{"url": "https://www.instagram.com/reel/AbCdEf12345/", "source": "mock"}],
+                ),
+                mock.patch.object(viral_scout, "_download_reel", return_value=src_mp4),
+                mock.patch.object(viral_scout, "evaluate_candidate_style_gate") as mock_gate,
+            ):
+                summary = viral_scout.run(
+                    watchlist_path=wl_path,
+                    master_playbook_path=pb_path,
+                    tmp_dir=root / "tmp",
+                    trending_cache_dir=cache_dir,
+                    cache_only=True,
+                )
+
+            mock_gate.assert_not_called()
+            self.assertTrue(summary["cache_only"])
+            self.assertTrue(Path(summary["trending_video_path"]).exists())
+            self.assertEqual(json.loads(wl_path.read_text(encoding="utf-8"))["seen_urls"], [])
+            self.assertEqual(json.loads(pb_path.read_text(encoding="utf-8"))["source_count"], 1)
+
+    def test_viral_scout_rate_limit_aborts_ig_and_falls_back_gracefully(self) -> None:
+        from agents import viral_scout
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wl_path = root / "watchlist.json"
+            pb_path = root / "master_playbook.json"
+            cache_dir = root / ".cache" / "trending_ref"
+            wl_path.write_text(json.dumps({"niche_queries": ["punjabi lyrics reel"], "seen_urls": []}), encoding="utf-8")
+            pb_path.write_text(json.dumps({"version": 1, "source_count": 1}), encoding="utf-8")
+            fake_cached = cache_dir / viral_scout.TRENDING_SLICE_FILENAME
+            fake_cached.parent.mkdir(parents=True, exist_ok=True)
+
+            def fake_download(url: str, out_dir: Path, yt_cookies: str = "", block_events=None):
+                if block_events is not None:
+                    block_events.append({"source": "yt_dlp:cli", "url": url, "kind": "rate_limit", "detail": "429"})
+                return None
+
+            def fake_shorts(queries, out_dir, trending_cache_dir, yt_cookies=""):
+                fake_cached.write_bytes(b"0" * 30_000)
+                return fake_cached, {"source": "youtube_shorts_fallback"}
+
+            with (
+                mock.patch.object(
+                    viral_scout,
+                    "_discover_via_web_search",
+                    return_value=[
+                        {"url": "https://www.instagram.com/reel/RateLim111/", "source": "mock"},
+                        {"url": "https://www.instagram.com/reel/RateLim222/", "source": "mock"},
+                    ],
+                ),
+                mock.patch.object(viral_scout, "_download_reel", side_effect=fake_download) as mock_dl,
+                mock.patch.object(viral_scout, "_discover_and_cache_public_shorts_fallback", side_effect=fake_shorts) as mock_fb,
+                mock.patch.object(viral_scout, "send_alert"),
+            ):
+                summary = viral_scout.run(
+                    watchlist_path=wl_path,
+                    master_playbook_path=pb_path,
+                    tmp_dir=root / "tmp",
+                    trending_cache_dir=cache_dir,
+                    cache_only=True,
+                )
+
+            # Aborted immediately after first 429 rate_limit, then fell back cleanly to Shorts helper
+            self.assertEqual(mock_dl.call_count, 1)
+            self.assertEqual(mock_fb.call_count, 1)
+            self.assertTrue(summary["rate_limited"])
+            self.assertIn("youtube_shorts_fallback", summary["discovery_source"])
+            self.assertEqual(summary["trending_video_path"], str(fake_cached))
+
+    def test_ensure_vocal_slice_reslices_when_gemini_audio_verify_reports_no_vocals(self) -> None:
+        from agents import lyric_sync
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "hook_raw.wav"
+            full = root / "full_track.mp3"
+            raw.write_bytes(b"RIFF" + b"0" * 1000)
+            full.write_bytes(b"ID3" + b"0" * 1000)
+
+            checks = [
+                {"has_vocals": False, "source": "gemini_audio_verify:mock", "vocal_band_ratio": 0.4, "modulation_cv": 0.1, "reason": "instrumental only"},
+                {"has_vocals": True, "source": "gemini_audio_verify:mock", "vocal_band_ratio": 1.1, "modulation_cv": 0.5, "reason": "clear chorus vocals"},
+            ]
+            with (
+                mock.patch.object(lyric_sync, "detect_vocal_presence", side_effect=checks),
+                mock.patch.object(lyric_sync, "find_highest_vocal_energy_window", return_value=42.5),
+                mock.patch.object(lyric_sync, "_extract_audio_slice", side_effect=lambda fp, st, d, out: out.write_bytes(b"RIFF" + b"1" * 1000)),
+            ):
+                res = lyric_sync.ensure_vocal_slice(
+                    raw_audio_path=raw,
+                    full_audio_path=full,
+                    hook_duration=44.0,
+                    initial_start=0.0,
+                    gemini_api_key="test-key",
+                )
+            self.assertTrue(res["resliced"])
+            self.assertEqual(res["start_sec"], 42.5)
+            self.assertTrue(res["vocal_check"]["has_vocals"])
+
+    def test_workflow_preserves_v7_actions_and_main_backfills_trending_cache(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        wf = (root / ".github" / "workflows" / "daily_reel.yml").read_text(encoding="utf-8")
+        for token in (
+            "actions/checkout@v7",
+            "actions/setup-node@v7",
+            "actions/setup-python@v7",
+            "actions/upload-artifact@v7",
+        ):
+            self.assertIn(token, wf)
+        self.assertNotIn("actions/cache@v6", wf)
+        main_src = (root / "main.py").read_text(encoding="utf-8")
+        self.assertIn("should_run_scout = (run_mode == \"daily\") or (existing_trending_path is None)", main_src)
+        self.assertIn("cache_only=cache_only_mode", main_src)
+
+
 if __name__ == "__main__":
     unittest.main()

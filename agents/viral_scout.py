@@ -755,6 +755,86 @@ def load_cached_trending_reel(
     return None, {"missing_reason": reason, "searched_dirs": [str(d) for d in search_dirs]}
 
 
+def _discover_and_cache_public_shorts_fallback(
+    queries: list[str],
+    out_dir: Path,
+    trending_cache_dir: Path,
+    yt_cookies: str = "",
+) -> tuple[Optional[Path], dict[str, Any]]:
+    """Best-effort fallback caching a <=20s vertical lyric edit clip via public YouTube Shorts when IG is blocked/empty."""
+    yt_dlp_bin = shutil.which("yt-dlp")
+    if not yt_dlp_bin:
+        return None, {}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    seed_q = (queries[0] if queries else "hindi aesthetic lyric edit").strip()
+    search_targets = [f"ytsearch3:{seed_q} shorts", "ytsearch3:aesthetic song lyrics reel edit shorts"]
+    dest_tmpl = str(out_dir / "yt_short_%(id)s.%(ext)s")
+
+    for target in search_targets:
+        for use_cookies in ([True, False] if yt_cookies else [False]):
+            with temporary_cookie_file(yt_cookies if use_cookies else "", out_dir) as cookie_path:
+                cmd = [
+                    yt_dlp_bin,
+                    "--no-playlist",
+                    "--no-warnings",
+                    "--max-downloads",
+                    "1",
+                    "--match-filter",
+                    "duration <= 60 & duration >= 5",
+                    "-f",
+                    "mp4[height<=1280]/best[ext=mp4]/best",
+                    "-o",
+                    dest_tmpl,
+                    "--socket-timeout",
+                    "20",
+                ]
+                if cookie_path:
+                    cmd.extend(["--cookies", str(cookie_path)])
+                cmd.append(target)
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=55,
+                    )
+                    if proc.returncode not in (0, 101):  # 101 = --max-downloads reached cleanly
+                        err_tail = (proc.stderr or proc.stdout or "").strip()[-200:]
+                        print(f"[viral_scout] Shorts fallback attempt failed ({target}, cookies={use_cookies}): {err_tail}")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[viral_scout] Shorts fallback error ({target}, cookies={use_cookies}): {exc}")
+                files = sorted(
+                    (
+                        p
+                        for p in out_dir.glob("yt_short_*.*")
+                        if p.is_file() and p.suffix.lower() in {".mp4", ".mov", ".webm"} and p.stat().st_size > 20_000
+                    ),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                if files:
+                    cand_clip = files[0]
+                    yt_id = cand_clip.stem.replace("yt_short_", "")
+                    yt_url = f"https://www.youtube.com/shorts/{yt_id}"
+                    cached = cache_trending_reel_slice(
+                        cand_clip,
+                        url=yt_url,
+                        cache_dir=trending_cache_dir,
+                        likes=None,
+                        views=None,
+                        style_score=None,
+                        accepted_style_gate=False,
+                    )
+                    if cached is not None:
+                        _, meta = load_cached_trending_reel(trending_cache_dir)
+                        meta["source"] = "youtube_shorts_fallback"
+                        save_json(trending_cache_dir / TRENDING_META_FILENAME, meta)
+                        return cached, meta
+    return None, {}
+
+
 def run(
     watchlist_path: Path = Path("data/watchlist.json"),
     master_playbook_path: Path = Path("data/master_playbook.json"),
@@ -766,6 +846,7 @@ def run(
     apify_token: str = "",
     scrapfly_key: str = "",
     trending_cache_dir: Path = DEFAULT_TRENDING_CACHE_DIR,
+    cache_only: bool = False,
 ) -> dict[str, Any]:
     """Discover, engagement-filter, 8.8/10 style-gate, synthesize, and cache <=20s trending Reel slice."""
     watchlist = dict(DEFAULT_WATCHLIST)
@@ -775,7 +856,8 @@ def run(
 
     queries = [str(q).strip() for q in (watchlist.get("niche_queries") or []) if str(q).strip()]
     handles = [str(h).strip() for h in (watchlist.get("creator_handles") or []) if str(h).strip()]
-    max_clips = max(1, min(10, int(watchlist.get("max_clips_per_run") or 3)))
+    max_clips = 1 if cache_only else max(1, min(10, int(watchlist.get("max_clips_per_run") or 3)))
+    max_download_attempts = max(3, max_clips * 2)
     min_sim = float(watchlist.get("min_style_similarity") if watchlist.get("min_style_similarity") is not None else 8.8)
     min_eng = watchlist.get("min_engagement") if isinstance(watchlist.get("min_engagement"), dict) else {"likes": 10000, "views": 100000}
     seen_list: list[str] = [normalize_reel_url(u) or str(u) for u in (watchlist.get("seen_urls") or []) if u]
@@ -800,6 +882,7 @@ def run(
     ranked = _dedupe_candidates(raw_candidates)
     summary: dict[str, Any] = {
         "discovery_source": "+".join(discovery_sources) or "none",
+        "cache_only": bool(cache_only),
         "discovered_count": len(ranked),
         "skipped_seen": 0,
         "filtered_engagement": 0,
@@ -816,10 +899,23 @@ def run(
         "candidates_log": [],
     }
 
+    scout_dir = tmp_dir / "viral_scout"
+    scout_dir.mkdir(parents=True, exist_ok=True)
+    cached_trending_path: Optional[Path] = None
+    cached_trending_meta: dict[str, Any] = {}
+
     if not ranked:
-        cached_path, cached_meta = load_cached_trending_reel(trending_cache_dir)
-        summary["trending_video_path"] = str(cached_path) if cached_path else ""
-        summary["trending_video_meta"] = cached_meta
+        cached_trending_path, cached_trending_meta = load_cached_trending_reel(trending_cache_dir)
+        if cached_trending_path is None:
+            fb_path, fb_meta = _discover_and_cache_public_shorts_fallback(
+                queries, scout_dir / "shorts_fallback", trending_cache_dir, yt_cookies=yt_cookies
+            )
+            if fb_path is not None:
+                cached_trending_path, cached_trending_meta = fb_path, fb_meta
+                summary["discovery_source"] = f"{summary['discovery_source']}+youtube_shorts_fallback"
+                summary["downloaded"] += 1
+        summary["trending_video_path"] = str(cached_trending_path) if cached_trending_path else ""
+        summary["trending_video_meta"] = cached_trending_meta
         summary["rate_limited"] = any(e.get("kind") == "rate_limit" for e in block_events)
         summary["login_blocked"] = any(e.get("kind") == "login_block" for e in block_events)
         if summary["rate_limited"] or summary["login_blocked"]:
@@ -829,14 +925,16 @@ def run(
                 level="warning",
                 context=f"events={len(block_events)}, source={summary['discovery_source']}",
             )
-        print("[viral_scout] No new candidate Instagram Reel URLs discovered.")
+        print(
+            "[viral_scout] No new candidate Instagram Reel URLs discovered"
+            + (f" (cached fallback={cached_trending_path})." if cached_trending_path else ".")
+        )
         return summary
 
-    scout_dir = tmp_dir / "viral_scout"
-    scout_dir.mkdir(parents=True, exist_ok=True)
     master_playbook = load_json(master_playbook_path, default={}) or {}
     ref_kfs = list(reference_keyframes or [])
     processed_downloads = 0
+    download_attempts = 0
     seen_dirty = False
     playbook_dirty = False
     best_accepted_clip: Optional[dict[str, Any]] = None
@@ -844,10 +942,10 @@ def run(
     root = repo_root or Path(__file__).resolve().parent.parent
 
     for cand in ranked:
-        if processed_downloads >= max_clips:
+        if processed_downloads >= max_clips or download_attempts >= max_download_attempts:
             break
         url = cand["url"]
-        if url in seen_set:
+        if not cache_only and url in seen_set:
             summary["skipped_seen"] += 1
             continue
 
@@ -858,11 +956,13 @@ def run(
             summary["candidates_log"].append(
                 {"url": url, "likes": cand.get("likes"), "views": cand.get("views"), "style_score": None, "status": "DISCARDED (engagement)", "reason": eng_detail}
             )
-            seen_list.append(url)
-            seen_set.add(url)
-            seen_dirty = True
+            if not cache_only:
+                seen_list.append(url)
+                seen_set.add(url)
+                seen_dirty = True
             continue
 
+        download_attempts += 1
         clip_path = _download_reel(url, scout_dir / safe_slug(url[-18:]), yt_cookies=yt_cookies, block_events=block_events)
         if clip_path is None:
             summary["download_failed"] += 1
@@ -871,10 +971,28 @@ def run(
             summary["candidates_log"].append(
                 {"url": url, "likes": cand.get("likes"), "views": cand.get("views"), "style_score": None, "status": "DOWNLOAD_FAILED", "reason": reason}
             )
+            if last_block == "rate_limit":
+                print(f"[viral_scout] Rate limit detected on {url}; aborting remaining IG downloads gracefully.")
+                break
             continue
 
         processed_downloads += 1
         summary["downloaded"] += 1
+
+        if cache_only:
+            best_downloaded_clip = {
+                "path": clip_path,
+                "url": url,
+                "likes": cand.get("likes"),
+                "views": cand.get("views"),
+                "style_score": None,
+                "accepted_style_gate": False,
+                "eng_rank": int(cand.get("views") or 0) or int(cand.get("likes") or 0) * 10,
+            }
+            summary["candidates_log"].append(
+                {"url": url, "likes": cand.get("likes"), "views": cand.get("views"), "style_score": None, "status": "CACHED (cache_only)", "reason": "trending_ref cache-fill"}
+            )
+            break
 
         specs = reference_synthesizer._probe_video_specs(clip_path)
         avg_cut, _ = reference_synthesizer._estimate_avg_cut_length(clip_path, specs["duration_sec"])
@@ -980,8 +1098,6 @@ def run(
 
     # Cache the best trending Reel slice (<=20s) for Viral/Retention Parity benchmarking.
     chosen_trending = best_accepted_clip or best_downloaded_clip
-    cached_trending_path: Optional[Path] = None
-    cached_trending_meta: dict[str, Any] = {}
     if chosen_trending is not None:
         cached_trending_path = cache_trending_reel_slice(
             chosen_trending["path"],
@@ -996,14 +1112,22 @@ def run(
             _, cached_trending_meta = load_cached_trending_reel(trending_cache_dir)
     if cached_trending_path is None:
         cached_trending_path, cached_trending_meta = load_cached_trending_reel(trending_cache_dir)
+    if cached_trending_path is None:
+        fb_path, fb_meta = _discover_and_cache_public_shorts_fallback(
+            queries, scout_dir / "shorts_fallback", trending_cache_dir, yt_cookies=yt_cookies
+        )
+        if fb_path is not None:
+            cached_trending_path, cached_trending_meta = fb_path, fb_meta
+            summary["discovery_source"] = f"{summary['discovery_source']}+youtube_shorts_fallback"
+            summary["downloaded"] += 1
     summary["trending_video_path"] = str(cached_trending_path) if cached_trending_path else ""
     summary["trending_video_meta"] = cached_trending_meta
 
-    if seen_dirty:
+    if seen_dirty and not cache_only:
         watchlist["seen_urls"] = list(dict.fromkeys(seen_list))[-MAX_SEEN_URLS:]
         watchlist["last_run_utc"] = datetime.now(timezone.utc).isoformat()
         save_json(watchlist_path, watchlist)
-    if playbook_dirty:
+    if playbook_dirty and not cache_only:
         master_playbook["synthesized_at_utc"] = datetime.now(timezone.utc).isoformat()
         save_json(master_playbook_path, master_playbook)
 
@@ -1018,7 +1142,7 @@ def run(
         )
 
     print(
-        f"[viral_scout] Done | source={summary['discovery_source']} discovered={summary['discovered_count']} "
+        f"[viral_scout] Done | source={summary['discovery_source']} cache_only={cache_only} discovered={summary['discovered_count']} "
         f"downloaded={summary['downloaded']} accepted={len(summary['accepted'])} "
         f"discarded={len(summary['discarded'])} blocks={len(block_events)} code_edits={len(summary['code_files_changed'])} "
         f"trending_cache={'set' if summary.get('trending_video_path') else 'empty'}"

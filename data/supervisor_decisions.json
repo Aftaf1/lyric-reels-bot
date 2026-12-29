@@ -4,7 +4,7 @@
     "max_critic_retries": 2,
     "max_vision_retries": 4
   },
-  "last_bottleneck_category": "vision_lyric_accuracy_clarity",
+  "last_bottleneck_category": "scout_blocked",
   "consecutive_bottleneck_count": 1,
   "decisions": [
     {
@@ -3346,7 +3346,62 @@
         "Cooldown is active as only 1 run has passed since the last edit against a minimum of 3 required runs.",
         "No parameter adjustments or playbook weights are modified in this cycle; holding current state for observation."
       ]
+    },
+    {
+      "timestamp": "2026-12-29T14:13:58.563773+00:00",
+      "run_mode": "daily",
+      "model_used": "gemini_supervisor:gemini-3.8-flash",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "dry (0 discovered)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "below_gate (6.2, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 6.2,
+        "curr_vision_score": 6.2,
+        "vision_delta": 0.0,
+        "avg_recent_vision_score": 3.78,
+        "avg_recent_plan_score": 8.58,
+        "curr_plan_score": 8.7,
+        "trend_direction": "flat",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "viral_scout",
+      "bottleneck_category": "scout_blocked",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": 2,
+      "cooldown_active": true,
+      "reasoning": "Viral discovery is stalled with 0 candidates retrieved under fallback search, starving the pipeline of fresh reference material. Tuning is locked this run due to cooldown active (2/3 runs elapsed) and consecutive bottleneck count at 1.",
+      "recommended_human_action": "Check APIFY_TOKEN/SCRAPFLY_KEY credentials or refresh niche queries in data/watchlist.json.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "hard guards locked",
+      "vision_score_at_decision": 6.2,
+      "hard_failures_at_decision": 5,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Run mode is daily with upload blocked at vision gate score 6.2/10 (target 9.3).",
+        "Viral scout is the primary bottleneck after failing to discover new candidates via fallback search.",
+        "Vision critic continues to flag pacing defects with cut frequency at 3.9/min versus 17.6/min reference target.",
+        "Cooldown remains active with 2 runs since last edit and consecutive failure count below threshold.",
+        "Holding all playbook and render parameters steady while observing scout ingestion health."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-29T13:06:20.236064+00:00"
+  "last_run_utc": "2026-12-29T14:13:58.563773+00:00"
 }

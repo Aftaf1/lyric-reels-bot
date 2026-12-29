@@ -799,6 +799,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-29T14:13:58.572049+00:00",
+      "run_mode": "daily",
+      "song_title": "Ishq",
+      "artist": "Faheem Abdullah & Rauhan Malik",
+      "song_key": "ishq::faheem abdullah rauhan malik",
+      "language": "Hindi / Kashmiri",
+      "archetype_id": "midnight_blue_velvet_cinema",
+      "original_concept": "An obsidian glass table catches the rippling blue reflections of a midnight rain shower outside, where a single melting drop of candle wax traces slow paths across dark marble.",
+      "palette_primary": "#3B82F6",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "slowed_reverb",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 14.0,
+      "hook_duration_sec": 12.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": false,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

@@ -469,6 +469,254 @@ def _extract_text_zone_and_safe_zones(frames: np.ndarray) -> tuple[float, dict[s
     return text_zone_ratio, safe_zones
 
 
+def _extract_visual_density(frames: np.ndarray) -> dict[str, Any]:
+    """Aspect 2: Estimate visual subject/asset density, foreground coverage, and texture variance."""
+    if len(frames) == 0:
+        return {
+            "foreground_coverage_ratio": 0.0,
+            "subject_density_score": 0.0,
+            "avg_texture_variance": 0.0,
+            "density_band": "minimal",
+        }
+    step = max(1, len(frames) // 12)
+    sample = frames[::step][:12].astype(np.float32) / 255.0
+    coverages: list[float] = []
+    tex_vars: list[float] = []
+    for frm in sample:
+        # Frame border median approximates background plate color.
+        border = np.concatenate(
+            [frm[:8, :, :].reshape(-1, 3), frm[-8:, :, :].reshape(-1, 3), frm[:, :8, :].reshape(-1, 3), frm[:, -8:, :].reshape(-1, 3)],
+            axis=0,
+        )
+        bg_med = np.median(border, axis=0)
+        dist = np.sqrt(np.sum((frm - bg_med) ** 2, axis=2))
+        gray = 0.2126 * frm[:, :, 0] + 0.7152 * frm[:, :, 1] + 0.0722 * frm[:, :, 2]
+        gx = np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
+        gy = np.abs(np.diff(gray, axis=0, prepend=gray[:1, :]))
+        edge = gx + gy
+        fg_mask = (dist > 0.14) | (edge > 0.12)
+        coverages.append(float(np.mean(fg_mask)))
+        tex_vars.append(float(np.var(gray) + np.mean(edge) * 0.5))
+
+    cov = round(clamp(float(np.mean(coverages)), 0.0, 1.0), 3)
+    tvar = round(clamp(float(np.mean(tex_vars)), 0.0, 1.0), 4)
+    score = round(clamp(0.62 * cov + 0.38 * clamp(tvar / 0.16, 0.0, 1.0), 0.0, 1.0), 3)
+    band = "layered_collage" if score >= 0.58 else ("balanced" if score >= 0.30 else "minimal")
+    return {
+        "foreground_coverage_ratio": cov,
+        "subject_density_score": score,
+        "avg_texture_variance": tvar,
+        "density_band": band,
+    }
+
+
+def _extract_depth_motion_profile(frames: np.ndarray, sample_fps: float) -> dict[str, Any]:
+    """Aspect 3: Estimate parallax speed (center vs border motion) and per-second scale-breathing curve."""
+    n = len(frames)
+    if n < 2:
+        return {
+            "parallax_speed": 0.0,
+            "center_vs_border_ratio": 1.0,
+            "scale_breathing_curve": [],
+            "has_parallax_depth": False,
+        }
+    gray = (
+        0.2126 * frames[:, :, :, 0].astype(np.float32)
+        + 0.7152 * frames[:, :, :, 1].astype(np.float32)
+        + 0.0722 * frames[:, :, :, 2].astype(np.float32)
+    ) / 255.0
+    h, w = gray.shape[1], gray.shape[2]
+    y0, y1 = int(h * 0.22), int(h * 0.78)
+    x0, x1 = int(w * 0.20), int(w * 0.80)
+    center_mask = np.zeros((h, w), dtype=bool)
+    center_mask[y0:y1, x0:x1] = True
+    border_mask = ~center_mask
+
+    c_diffs: list[float] = []
+    b_diffs: list[float] = []
+    breath_steps: list[float] = []
+    for i in range(1, n):
+        diff = np.abs(gray[i] - gray[i - 1])
+        c_m = float(np.mean(diff[center_mask]))
+        b_m = float(np.mean(diff[border_mask]))
+        c_diffs.append(c_m)
+        b_diffs.append(b_m)
+        # Signed zoom-breathing proxy: change in radial center-edge energy contrast.
+        e_prev = float(np.std(gray[i - 1, y0:y1, x0:x1]))
+        e_curr = float(np.std(gray[i, y0:y1, x0:x1]))
+        breath_steps.append(round(clamp((e_curr - e_prev) * 4.0 + c_m * 2.5, -1.0, 1.0), 4))
+
+    c_avg = float(np.mean(c_diffs))
+    b_avg = float(np.mean(b_diffs))
+    ratio = round(clamp(c_avg / max(1e-4, b_avg) if b_avg > 1e-4 else (1.0 if c_avg <= 1e-4 else 2.5), 0.0, 4.0), 3)
+    parallax_speed = round(clamp(abs(c_avg - b_avg) * 6.0 + max(c_avg, b_avg) * 2.0, 0.0, 1.0), 4)
+    has_depth = bool(c_avg >= 0.008 and (ratio >= 1.18 or abs(c_avg - b_avg) >= 0.004))
+
+    sec_bins = max(1, int(np.ceil(n / max(0.5, sample_fps))))
+    curve: list[float] = []
+    for s in range(sec_bins):
+        lo = max(0, int(round(s * sample_fps)) - (0 if s == 0 else 1))
+        hi = min(len(breath_steps), max(lo + 1, int(round((s + 1) * sample_fps)) - 1))
+        if lo >= len(breath_steps):
+            break
+        curve.append(round(float(np.mean(breath_steps[lo:hi])), 4))
+
+    return {
+        "parallax_speed": parallax_speed,
+        "center_vs_border_ratio": ratio,
+        "scale_breathing_curve": curve,
+        "has_parallax_depth": has_depth,
+    }
+
+
+def _classify_transitions(
+    frames: np.ndarray,
+    cut_timestamps: list[float],
+    sample_fps: float,
+) -> tuple[list[dict[str, Any]], dict[str, int], str]:
+    """Aspect 4: Classify each detected cut into hard_cut, whip_pan, flash, or zoom_punch."""
+    counts = {"hard_cut": 0, "whip_pan": 0, "flash": 0, "zoom_punch": 0}
+    if len(frames) < 3 or not cut_timestamps or sample_fps <= 0:
+        return [], counts, "hard_cut"
+
+    gray = (
+        0.2126 * frames[:, :, :, 0].astype(np.float32)
+        + 0.7152 * frames[:, :, :, 1].astype(np.float32)
+        + 0.0722 * frames[:, :, :, 2].astype(np.float32)
+    ) / 255.0
+    h, w = gray.shape[1], gray.shape[2]
+    transitions: list[dict[str, Any]] = []
+    for t_c in cut_timestamps:
+        idx = int(clamp(round(t_c * sample_fps), 1, len(frames) - 1))
+        lo = max(0, idx - 1)
+        hi = min(len(frames) - 1, idx + 1)
+        win_luma = [float(np.mean(gray[k])) for k in range(lo, hi + 1)]
+        adj_luma = 0.5 * (win_luma[0] + win_luma[-1])
+        peak_luma = max(win_luma)
+
+        prev_f = gray[max(0, idx - 1)]
+        curr_f = gray[idx]
+        diff_f = np.abs(curr_f - prev_f)
+        intensity = round(clamp(float(np.mean(diff_f)) * 2.5, 0.0, 1.0), 3)
+
+        # Horizontal vs vertical gradient energy difference detects whip-pan motion blur.
+        gx = float(np.mean(np.abs(np.diff(curr_f, axis=1))))
+        gy = float(np.mean(np.abs(np.diff(curr_f, axis=0))))
+        center_diff = float(np.mean(diff_f[int(h * 0.25) : int(h * 0.75), int(w * 0.25) : int(w * 0.75)]))
+        outer_diff = max(1e-4, float(np.mean(diff_f)))
+
+        # OpenCV directional flow boost when available
+        horiz_flow_ratio = 0.0
+        if cv2 is not None:
+            try:
+                p_u8 = (prev_f * 255.0).astype(np.uint8)
+                c_u8 = (curr_f * 255.0).astype(np.uint8)
+                flow = cv2.calcOpticalFlowFarneback(p_u8, c_u8, None, 0.5, 2, 11, 2, 5, 1.1, 0)
+                fx = float(np.mean(np.abs(flow[..., 0])))
+                fy = float(np.mean(np.abs(flow[..., 1])))
+                horiz_flow_ratio = fx / max(1e-4, fy)
+            except Exception:  # noqa: BLE001
+                horiz_flow_ratio = 0.0
+
+        if (peak_luma - adj_luma) >= 0.16 or peak_luma >= 0.80:
+            t_type = "flash"
+        elif horiz_flow_ratio >= 1.55 or (gy > 1e-4 and (gx / gy) >= 1.45 and intensity >= 0.22):
+            t_type = "whip_pan"
+        elif (center_diff / outer_diff) >= 1.28 and intensity >= 0.18:
+            t_type = "zoom_punch"
+        else:
+            t_type = "hard_cut"
+        counts[t_type] += 1
+        transitions.append({"time_sec": round(float(t_c), 3), "type": t_type, "intensity": intensity})
+
+    dominant = max(counts, key=lambda k: counts[k]) if any(counts.values()) else "hard_cut"
+    return transitions, counts, dominant
+
+
+def _extract_audio_transients(video_path: Path, max_sec: float) -> tuple[list[dict[str, Any]], list[float]]:
+    """Aspect 7: Detect audio transient peaks & classify starter SFX cues via ffmpeg PCM extraction."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return [], []
+    sr = 11025
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-nostats",
+                "-loglevel",
+                "error",
+                "-t",
+                f"{max_sec:.3f}",
+                "-i",
+                str(video_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                str(sr),
+                "-f",
+                "f32le",
+                "pipe:1",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+        raw = proc.stdout or b""
+        if proc.returncode != 0 or len(raw) < sr * 4 // 4:
+            return [], []
+        samples = np.frombuffer(raw, dtype=np.float32)
+        hop = int(sr * 0.04)  # 40ms frames
+        n_frames = len(samples) // hop
+        if n_frames < 8:
+            return [], []
+        frames = samples[: n_frames * hop].reshape(n_frames, hop)
+        rms = np.sqrt(np.mean(frames ** 2, axis=1) + 1e-12)
+        flux = np.maximum(0.0, np.diff(rms, prepend=rms[0]))
+        thresh = float(np.mean(flux) + 1.35 * np.std(flux))
+        if thresh <= 1e-4:
+            return [], []
+
+        peaks_idx: list[int] = []
+        min_gap_frames = max(1, int(round(0.35 / 0.04)))
+        for i in range(1, n_frames - 1):
+            if flux[i] > thresh and flux[i] >= flux[i - 1] and flux[i] >= flux[i + 1]:
+                if not peaks_idx or (i - peaks_idx[-1]) >= min_gap_frames:
+                    peaks_idx.append(i)
+        max_flux = float(np.max(flux) or 1.0)
+        freqs = np.fft.rfftfreq(hop, d=1.0 / sr)
+        low_mask = freqs <= 180.0
+        high_mask = freqs >= 2200.0
+
+        sfx_events: list[dict[str, Any]] = []
+        peak_times: list[float] = []
+        for idx in peaks_idx[:24]:
+            ts = round(idx * 0.04, 3)
+            if ts > max_sec:
+                break
+            strength = round(clamp(float(flux[idx]) / max_flux, 0.1, 1.0), 3)
+            spec = np.abs(np.fft.rfft(frames[idx] * np.hanning(hop)))
+            tot_e = float(np.sum(spec) + 1e-8)
+            low_ratio = float(np.sum(spec[low_mask]) / tot_e)
+            high_ratio = float(np.sum(spec[high_mask]) / tot_e)
+            pre_slope = float(rms[idx] - float(np.mean(rms[max(0, idx - 6) : idx]))) if idx >= 2 else 0.0
+
+            if low_ratio >= 0.42:
+                kind = "sub_hit"
+            elif high_ratio >= 0.30:
+                kind = "paper_flip"
+            elif pre_slope >= thresh * 1.1:
+                kind = "riser"
+            else:
+                kind = "whoosh"
+            peak_times.append(ts)
+            sfx_events.append({"time_sec": ts, "strength": strength, "sfx_kind": kind})
+        return sfx_events, peak_times
+    except Exception:  # noqa: BLE001
+        return [], []
+
+
 def extract_blueprint(
     video_path: Path,
     out_json: Optional[Path] = None,
@@ -478,7 +726,7 @@ def extract_blueprint(
     max_sec: float = MAX_ANALYSIS_SEC,
     scene_threshold: float = SCENE_THRESHOLD,
 ) -> dict[str, Any]:
-    """Extract measurable editing, color, motion, and layout blueprint from an MP4 video."""
+    """Extract measurable 7-aspect editing, depth, transition, color, motion, layout, and SFX blueprint from an MP4."""
     vpath = Path(video_path)
     if not vpath.exists() or not vpath.is_file():
         raise FileNotFoundError(f"Video file not found for blueprint extraction: {vpath}")
@@ -505,12 +753,16 @@ def extract_blueprint(
     shot_durs = [max(0.1, boundaries[i + 1] - boundaries[i]) for i in range(len(boundaries) - 1)]
     avg_shot_duration_sec = round(float(sum(shot_durs) / max(1, len(shot_durs))), 2)
 
+    visual_density = _extract_visual_density(frames)
+    depth_motion_profile = _extract_depth_motion_profile(frames, sample_fps=sample_fps)
+    transition_types, transition_counts, dominant_transition = _classify_transitions(frames, cut_timestamps, sample_fps=sample_fps)
     dominant_palette = _extract_dominant_palette(frames, sample_fps=sample_fps)
     motion = _extract_motion_energy_curve(frames, sample_fps=sample_fps)
     text_zone_ratio, layout_safe_zones = _extract_text_zone_and_safe_zones(frames)
+    sfx_timestamps, audio_transient_peaks = _extract_audio_transients(vpath, max_sec=analyzed_dur)
 
     blueprint: dict[str, Any] = {
-        "version": 1,
+        "version": 2,
         "role": role,
         "source_video": vpath.name,
         "extracted_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -521,24 +773,41 @@ def extract_blueprint(
         "height": specs.get("height", 0),
         "fps": specs.get("fps", 30.0),
         "frames_sampled": int(len(frames)),
+        # Aspect 1: Cut cadence
         "cut_detection_method": cut_method,
         "cut_timestamps": cut_timestamps,
         "cuts_per_min": cuts_per_min,
         "avg_shot_duration_sec": avg_shot_duration_sec,
-        "dominant_palette": dominant_palette,
+        # Aspect 2: Visual density & coverage
+        "visual_density": visual_density,
+        # Aspect 3: Depth motion / parallax profile
+        "depth_motion_profile": depth_motion_profile,
+        # Aspect 4: Transitions & motion energy curve
+        "transition_types": transition_types,
+        "transition_counts": transition_counts,
+        "dominant_transition": dominant_transition,
         "motion_energy_curve": motion["motion_energy_curve"],
         "avg_motion_energy": motion["avg_motion_energy"],
         "peak_motion_energy": motion["peak_motion_energy"],
         "first_2s_motion_energy": motion["first_2s_motion_energy"],
         "motion_method": motion["method"],
+        # Aspect 5: Typography safe zones
         "text_zone_ratio": text_zone_ratio,
         "layout_safe_zones": layout_safe_zones,
+        # Aspect 6: Dominant palette + luma/contrast curves
+        "dominant_palette": dominant_palette,
+        # Aspect 7: Audio transient peaks & SFX timestamps
+        "sfx_timestamps": sfx_timestamps,
+        "audio_transient_peaks": audio_transient_peaks,
+        "has_audio_transients": bool(sfx_timestamps),
     }
     if out_json is not None:
         save_json(Path(out_json), blueprint)
         print(
-            f"[blueprint] Extracted {role} blueprint -> {out_json} "
+            f"[blueprint] Extracted {role} 7-aspect blueprint -> {out_json} "
             f"(cuts={len(cut_timestamps)}, cpm={cuts_per_min}, avg_shot={avg_shot_duration_sec}s, "
+            f"density={visual_density['density_band']}, parallax={depth_motion_profile['parallax_speed']}, "
+            f"dom_tx={dominant_transition}, sfx_peaks={len(sfx_timestamps)}, "
             f"motion={motion['avg_motion_energy']}, text_zone={text_zone_ratio}, engine={blueprint['extractor_engine']})"
         )
     return blueprint
@@ -663,14 +932,45 @@ def compare_blueprints(
             f"(delta={tz_delta:.3f} > {max_text_zone_delta:.2f})"
         )
 
+    # Aspect 2: Visual subject density / coverage check (Drive style benchmark)
+    r_dens = float(((rendered_bp.get("visual_density") or {}).get("subject_density_score")) or 0.0)
+    ref_dens = float(((reference_bp.get("visual_density") or {}).get("subject_density_score")) or 0.0)
+    density_delta = abs(r_dens - ref_dens)
+    if label == "drive" and ref_dens >= 0.35 and density_delta > 0.36:
+        failures.append(
+            f"drive visual density mismatch: rendered={r_dens:.3f} vs ref={ref_dens:.3f} "
+            f"(delta={density_delta:.3f} > 0.36)"
+        )
+
+    # Aspect 3: Depth motion / parallax profile check
+    r_depth = rendered_bp.get("depth_motion_profile") or {}
+    ref_depth = reference_bp.get("depth_motion_profile") or {}
+    r_par = float(r_depth.get("parallax_speed") or 0.0)
+    ref_par = float(ref_depth.get("parallax_speed") or 0.0)
+    parallax_delta = abs(r_par - ref_par)
+    if bool(ref_depth.get("has_parallax_depth")) and ref_par >= 0.08 and r_par < ref_par * 0.45:
+        failures.append(
+            f"{label} depth parallax mismatch: rendered={r_par:.4f} vs ref={ref_par:.4f} "
+            "(< 45% of reference parallax speed)"
+        )
+
+    # Aspect 4 & 7 telemetry metrics (non-destructive if video has no audio track)
+    r_dom_tx = str(rendered_bp.get("dominant_transition") or "hard_cut")
+    ref_dom_tx = str(reference_bp.get("dominant_transition") or "hard_cut")
+    r_sfx_cnt = len(rendered_bp.get("sfx_timestamps") or [])
+    ref_sfx_cnt = len(reference_bp.get("sfx_timestamps") or [])
+    sfx_delta = abs(r_sfx_cnt - ref_sfx_cnt)
+
     # Aggregate bounded structural similarity metric [0.0..1.0]
     penalties = [
-        clamp(cpm_ratio_delta, 0.0, 1.0) * 0.28,
-        clamp(shot_ratio_delta, 0.0, 1.0) * 0.18,
-        clamp(motion_ratio_delta, 0.0, 1.0) * 0.22,
-        clamp((1.0 - clamp(motion_corr, -1.0, 1.0)) * 0.5, 0.0, 1.0) * 0.14 if ref_curve_std >= 0.008 else 0.0,
-        clamp(luma_delta / max(0.01, max_luma_delta), 0.0, 1.0) * 0.10,
-        clamp(tz_delta / max(0.01, max_text_zone_delta), 0.0, 1.0) * 0.08,
+        clamp(cpm_ratio_delta, 0.0, 1.0) * 0.24,
+        clamp(shot_ratio_delta, 0.0, 1.0) * 0.16,
+        clamp(motion_ratio_delta, 0.0, 1.0) * 0.18,
+        clamp((1.0 - clamp(motion_corr, -1.0, 1.0)) * 0.5, 0.0, 1.0) * 0.12 if ref_curve_std >= 0.008 else 0.0,
+        clamp(luma_delta / max(0.01, max_luma_delta), 0.0, 1.0) * 0.08,
+        clamp(tz_delta / max(0.01, max_text_zone_delta), 0.0, 1.0) * 0.07,
+        clamp(density_delta / 0.45, 0.0, 1.0) * 0.08 if ref_dens > 0 else 0.0,
+        clamp(parallax_delta / max(0.05, ref_par), 0.0, 1.0) * 0.07 if ref_par > 0 else 0.0,
     ]
     similarity = round(clamp(1.0 - sum(penalties), 0.0, 1.0), 3)
     passed = not failures
@@ -694,6 +994,13 @@ def compare_blueprints(
             "luma_delta": round(luma_delta, 3),
             "contrast_delta": round(contrast_delta, 3),
             "text_zone_delta": round(tz_delta, 3),
+            "density_delta": round(density_delta, 3),
+            "parallax_delta": round(parallax_delta, 4),
+            "rendered_dominant_transition": r_dom_tx,
+            "ref_dominant_transition": ref_dom_tx,
+            "rendered_sfx_peaks": r_sfx_cnt,
+            "ref_sfx_peaks": ref_sfx_cnt,
+            "sfx_peak_count_delta": sfx_delta,
         },
         "failures": failures,
     }

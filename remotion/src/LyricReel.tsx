@@ -5,6 +5,7 @@ import {
   Easing,
   Img,
   OffthreadVideo,
+  Sequence,
   continueRender,
   delayRender,
   interpolate,
@@ -470,6 +471,142 @@ const EditorialFrameOverlay: React.FC<{
   );
 };
 
+const MultiPlaneCollageScene: React.FC<{
+  scene: SceneAsset;
+  localNorm: number;
+  beatPulse: number;
+  cutImpulse: number;
+  accent: string;
+  textColor: string;
+  bodyFontFamily: string;
+  stageW: number;
+  stageH: number;
+  hasInsert: boolean;
+  parallaxSpeed: number;
+}> = ({
+  scene,
+  localNorm,
+  beatPulse,
+  cutImpulse,
+  accent,
+  textColor,
+  bodyFontFamily,
+  stageW,
+  stageH,
+  hasInsert,
+  parallaxSpeed,
+}) => {
+  const dirSign = (scene.index || 1) % 2 === 0 ? -1 : 1;
+  const pAmp = Math.max(1.0, Math.min(2.2, 1.15 + parallaxSpeed * 2.2));
+  const cutTx = interpolate(localNorm, [0, 1], [-28 * dirSign * pAmp, 28 * dirSign * pAmp]);
+  const cutTy = interpolate(localNorm, [0, 1], [18 * pAmp, -22 * pAmp]);
+  const cutScale = interpolate(localNorm, [0, 1], [0.96, 1.07 + parallaxSpeed * 0.08]) + beatPulse * 0.015;
+  const cutRot = interpolate(localNorm, [0, 1], [-2.5 * dirSign, 2.5 * dirSign]);
+  const isLandscape = stageW > stageH;
+  const cutoutW = Math.round(stageW * (isLandscape ? 0.24 : 0.44));
+
+  return (
+    <>
+      {hasInsert ? (
+        <CollageInsertPlane
+          scene={scene}
+          localNorm={localNorm}
+          beatPulse={beatPulse + cutImpulse * 0.45}
+          accent={accent}
+          textColor={textColor}
+          bodyFontFamily={bodyFontFamily}
+          stageW={stageW}
+          stageH={stageH}
+        />
+      ) : null}
+      {scene.cutoutSrc ? (
+        <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: dirSign > 0 ? "flex-end" : "flex-start", pointerEvents: "none" }}>
+          <Img
+            src={staticFile(scene.cutoutSrc)}
+            style={{
+              width: cutoutW,
+              height: "auto",
+              maxHeight: Math.round(stageH * 0.56),
+              objectFit: "contain",
+              marginBottom: isLandscape ? 32 : 120,
+              marginLeft: dirSign < 0 ? (isLandscape ? 60 : 34) : 0,
+              marginRight: dirSign > 0 ? (isLandscape ? 60 : 34) : 0,
+              opacity: 0.86,
+              filter: "drop-shadow(0 20px 36px rgba(0,0,0,0.62))",
+              transform: `translate3d(${cutTx.toFixed(1)}px, ${cutTy.toFixed(1)}px, 0) scale(${cutScale.toFixed(4)}) rotate(${cutRot.toFixed(2)}deg)`,
+            }}
+          />
+        </AbsoluteFill>
+      ) : null}
+    </>
+  );
+};
+
+const EditorialTitleSlam: React.FC<{
+  accent: string;
+  textColor: string;
+  entryProgress: number;
+  stageW: number;
+  stageH: number;
+}> = ({ accent, textColor, entryProgress, stageW, stageH }) => {
+  const slamOpacity = interpolate(entryProgress, [0, 0.22, 1], [0.95, 0.65, 0], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const ruleW = interpolate(entryProgress, [0, 0.65], [Math.round(stageW * 0.08), Math.round(stageW * 0.68)], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
+  if (slamOpacity <= 0.01) return null;
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none", justifyContent: "center", alignItems: "center", opacity: slamOpacity }}>
+      <div
+        style={{
+          position: "absolute",
+          top: Math.round(stageH * 0.16),
+          width: ruleW,
+          height: 2,
+          background: `linear-gradient(90deg, transparent, ${hexToRgba(accent, 0.85)}, transparent)`,
+        }}
+      />
+      <div
+        style={{
+          position: "absolute",
+          bottom: Math.round(stageH * 0.16),
+          width: ruleW,
+          height: 2,
+          background: `linear-gradient(90deg, transparent, ${hexToRgba(textColor, 0.55)}, transparent)`,
+        }}
+      />
+      <AbsoluteFill
+        style={{
+          background: `radial-gradient(circle at center, ${hexToRgba(textColor, 0.26)} 0%, transparent 62%)`,
+          mixBlendMode: "screen",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+const AtmosphericDepthScene: React.FC<{
+  accent: string;
+  localNorm: number;
+  scaleBreath: number;
+}> = ({ accent, localNorm, scaleBreath }) => {
+  const driftX = interpolate(localNorm, [0, 1], [28, 72]);
+  const hazeAlpha = Math.max(0.06, Math.min(0.24, 0.11 + Math.abs(scaleBreath) * 0.18));
+  return (
+    <AbsoluteFill
+      style={{
+        pointerEvents: "none",
+        background: `radial-gradient(ellipse 75% 48% at ${driftX.toFixed(1)}% 52%, ${hexToRgba(accent, hazeAlpha)} 0%, rgba(0,0,0,0) 72%)`,
+        mixBlendMode: "screen",
+      }}
+    />
+  );
+};
+
 const SceneLayer: React.FC<{
   scene: SceneAsset;
   frame: number;
@@ -489,6 +626,8 @@ const SceneLayer: React.FC<{
   motionBoost?: number;
   cutImpulse?: number;
   lumaFactor?: number;
+  parallaxSpeed?: number;
+  scaleBreath?: number;
 }> = ({
   scene,
   frame,
@@ -508,9 +647,13 @@ const SceneLayer: React.FC<{
   motionBoost = 0,
   cutImpulse = 0,
   lumaFactor = 1,
+  parallaxSpeed = 0.05,
+  scaleBreath = 0,
 }) => {
   const t = frame / fps;
-  const fade = Math.max(0.14, crossDissolveSec);
+  const transitionIn = scene.transitionIn || "hard_cut";
+  const sceneBlock = scene.sceneBlock || (enableCollageFrames && scene.foregroundSrc ? "MultiPlaneCollageScene" : "AtmosphericDepthScene");
+  const fade = transitionIn === "hard_cut" ? Math.max(0.14, Math.min(0.22, crossDissolveSec)) : Math.max(0.14, crossDissolveSec);
   const startDraw = isFirst ? 0 : scene.start_sec - fade * 0.5;
   const endDraw = isLast ? scene.end_sec + 0.2 : scene.end_sec + fade * 0.5;
 
@@ -519,6 +662,14 @@ const SceneLayer: React.FC<{
   }
 
   const localNorm = Math.min(1, Math.max(0, (t - startDraw) / Math.max(0.2, endDraw - startDraw)));
+  const entryAgeSec = Math.max(0, t - startDraw);
+  const entryProgress = Math.min(1, entryAgeSec / 0.55);
+  const entrySpring = spring({
+    frame: Math.max(0, Math.round(entryAgeSec * fps)),
+    fps,
+    config: { damping: 14, stiffness: 190, mass: 0.72 },
+  });
+
   const fadeIn = isFirst
     ? interpolate(t, [0, 0.22], [0.92, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
     : interpolate(t, [startDraw, startDraw + fade], [0, 1], {
@@ -536,13 +687,15 @@ const SceneLayer: React.FC<{
   const opacity = Math.min(fadeIn, fadeOut);
 
   const zMax = Math.max(1.06, Math.min(1.30, (kenBurnsZoom || 1.13) + Math.min(0.10, motionBoost * 0.14)));
-  const amp = 1 + Math.min(0.9, motionBoost * 1.4);
+  const amp = 1 + Math.min(0.9, motionBoost * 1.4 + parallaxSpeed * 1.2);
   const motion = scene.camera_motion || "zoom_in";
   let scale = interpolate(localNorm, [0, 1], [1.03, zMax]);
   let tx = 0;
   let ty = 0;
   let rotX = 0;
   let rotY = 0;
+  let skewX = 0;
+  let blurPx = 0;
 
   if (motion === "zoom_out") {
     scale = interpolate(localNorm, [0, 1], [zMax, 1.03]);
@@ -560,6 +713,31 @@ const SceneLayer: React.FC<{
     tx = interpolate(localNorm, [0, 1], [-1.8 * amp, 1.8 * amp]);
     ty = interpolate(localNorm, [0, 1], [1.4 * amp, -1.4 * amp]);
   }
+
+  // Transition choreography driven by blueprint transitionIn
+  let flashOverlayOpacity = 0;
+  if (transitionIn === "whip_pan" && entryProgress < 1) {
+    const inv = 1 - entrySpring;
+    const dir = (scene.index || 1) % 2 === 0 ? 1 : -1;
+    tx += inv * 11.0 * dir;
+    skewX = inv * 5.0 * dir;
+    blurPx = Math.max(0, (1 - entryProgress) * 6.5);
+  } else if (transitionIn === "zoom_punch" && entryProgress < 1) {
+    scale += (1 - entrySpring) * 0.14;
+  } else if (transitionIn === "flash" && entryProgress < 1) {
+    flashOverlayOpacity = interpolate(entryProgress, [0, 0.25, 1], [0.58, 0.22, 0], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+  }
+
+  // Scene block breathing / slam modulation
+  if (sceneBlock === "EditorialTitleSlam") {
+    scale += interpolate(entrySpring, [0, 1], [0.12, 0]);
+  } else if (sceneBlock === "AtmosphericDepthScene") {
+    scale += Math.max(-0.02, Math.min(0.05, scaleBreath * 0.08));
+  }
+
   rotX = interpolate(localNorm, [0, 1], [-0.8 * amp, 0.8 * amp]);
   rotY = interpolate(localNorm, [0, 1], [(motion === "pan_left" ? 1.2 : -1.0) * amp, (motion === "pan_left" ? -1.2 : 1.0) * amp]);
   scale += beatPulse * 0.02 + cutImpulse * 0.032;
@@ -567,17 +745,21 @@ const SceneLayer: React.FC<{
   const hasInsert = Boolean(enableCollageFrames && scene.foregroundSrc);
   const brightBase = hasInsert ? 0.78 : 0.94;
   const effBright = Math.max(0.58, Math.min(1.18, brightBase * lumaFactor + cutImpulse * 0.14));
+  const filterStr = [
+    hasInsert ? `contrast(1.06) brightness(${effBright.toFixed(2)}) saturate(0.84)` : `brightness(${effBright.toFixed(2)})`,
+    blurPx > 0.2 ? `blur(${blurPx.toFixed(1)}px)` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <AbsoluteFill style={{ opacity, backgroundColor: paletteBg, overflow: "hidden" }}>
       {/* Plane 1: Background fine-art / archival / clip plane */}
       <AbsoluteFill
         style={{
-          transform: `perspective(1400px) scale(${scale.toFixed(4)}) translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`,
+          transform: `perspective(1400px) scale(${scale.toFixed(4)}) translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) skewX(${skewX.toFixed(2)}deg)`,
           transformOrigin: "center center",
-          filter: hasInsert
-            ? `contrast(1.06) brightness(${effBright.toFixed(2)}) saturate(0.84)`
-            : `brightness(${effBright.toFixed(2)})`,
+          filter: filterStr,
         }}
       >
         {scene.kind === "video" && scene.src ? (
@@ -594,17 +776,45 @@ const SceneLayer: React.FC<{
         ) : null}
       </AbsoluteFill>
 
-      {/* Plane 2: Midground archival cutout / framed plate with differential parallax */}
-      {hasInsert ? (
-        <CollageInsertPlane
+      {/* Plane 2: Switchable blueprint-driven scene block */}
+      {sceneBlock === "MultiPlaneCollageScene" ? (
+        <MultiPlaneCollageScene
           scene={scene}
           localNorm={localNorm}
-          beatPulse={beatPulse + cutImpulse * 0.45}
+          beatPulse={beatPulse}
+          cutImpulse={cutImpulse}
           accent={accent}
           textColor={textColor}
           bodyFontFamily={bodyFontFamily}
           stageW={stageW}
           stageH={stageH}
+          hasInsert={hasInsert}
+          parallaxSpeed={parallaxSpeed}
+        />
+      ) : sceneBlock === "EditorialTitleSlam" ? (
+        <EditorialTitleSlam
+          accent={accent}
+          textColor={textColor}
+          entryProgress={entryProgress}
+          stageW={stageW}
+          stageH={stageH}
+        />
+      ) : (
+        <AtmosphericDepthScene
+          accent={accent}
+          localNorm={localNorm}
+          scaleBreath={scaleBreath}
+        />
+      )}
+
+      {flashOverlayOpacity > 0.01 ? (
+        <AbsoluteFill
+          style={{
+            pointerEvents: "none",
+            background: "#F8F3EA",
+            opacity: flashOverlayOpacity,
+            mixBlendMode: "screen",
+          }}
         />
       ) : null}
     </AbsoluteFill>
@@ -1005,6 +1215,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const currLuma = sampleCurve(lumaCurve, t, hookDur, avgLuma || 0.32);
   const lumaFactor = avgLuma > 0.04 ? Math.max(0.76, Math.min(1.24, currLuma / avgLuma)) : 1.0;
 
+  const depthProfile = styleBp?.depth_motion_profile || props.viralBlueprint?.depth_motion_profile || {};
+  const parallaxSpeed = Math.max(0, Math.min(0.45, Number(depthProfile.parallax_speed ?? 0.06)));
+  const breathCurve = depthProfile.scale_breathing_curve || [];
+  const scaleBreath = sampleCurve(breathCurve, t, hookDur, 0);
+
   const safeZone = styleBp?.layout_safe_zones || props.viralBlueprint?.layout_safe_zones || {};
 
   const grainOpacity = Math.min(0.12, Math.max(0.02, (props.grainStrength ?? 0.06) * 0.9));
@@ -1079,7 +1294,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
 
   const renderStageInner = () => (
     <div style={{ position: "relative", width: stageW, height: stageH, overflow: "hidden", backgroundColor: palette.bg }}>
-      {/* Plane 1 + Plane 2: Background media & differential-parallax archival cutout inserts */}
+      {/* Plane 1 + Plane 2: Background media & switchable blueprint scene blocks */}
       {(props.scenes || []).map((scene, idx) => (
         <SceneLayer
           key={`${scene.index}-${scene.src}`}
@@ -1101,6 +1316,8 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
           motionBoost={motionBoost}
           cutImpulse={cutImpulse}
           lumaFactor={lumaFactor}
+          parallaxSpeed={parallaxSpeed}
+          scaleBreath={scaleBreath}
         />
       ))}
 
@@ -1142,7 +1359,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       {/* Foreground depth plane: floating dust motes drifting across the text plane */}
       <ParticleField accent={palette.accent} frame={frame} fps={fps} count={particleCount} />
 
-      {/* Foreground soft translucent light-leak veil sweeping gently over collage & typography */}
+      {/* Foreground soft translucent light-leak veil + seeded warm_light_leak.png */}
       {effectiveLeak > 0.005 ? (
         <AbsoluteFill
           style={{
@@ -1151,6 +1368,25 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
             mixBlendMode: "screen",
           }}
         />
+      ) : null}
+      {props.lightLeakOverlaySrc && effectiveLeak > 0.005 ? (
+        <AbsoluteFill
+          style={{
+            pointerEvents: "none",
+            opacity: Math.min(0.42, effectiveLeak * 1.15),
+            mixBlendMode: "screen",
+          }}
+        >
+          <Img
+            src={staticFile(props.lightLeakOverlaySrc)}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              transform: `scale(1.06) translate3d(${(Math.sin(t * 0.35) * 2.5).toFixed(2)}%, ${(Math.cos(t * 0.25) * 1.8).toFixed(2)}%, 0)`,
+            }}
+          />
+        </AbsoluteFill>
       ) : null}
 
       {/* Foreground tactile parchment/paper texture blending over BOTH artwork and lyrics */}
@@ -1169,7 +1405,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
         </AbsoluteFill>
       ) : null}
 
-      {/* Foreground subtle continuous film grain unifying text with scene */}
+      {/* Foreground subtle continuous film grain unifying text with scene (+ seeded film_grain_overlay.png) */}
       <AbsoluteFill style={{ pointerEvents: "none", opacity: grainOpacity, mixBlendMode: "overlay" }}>
         <svg width="100%" height="100%" style={{ display: "block" }}>
           <filter id={`grain-${grainSeed}`}>
@@ -1185,14 +1421,40 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
           <rect width="100%" height="100%" filter={`url(#grain-${grainSeed})`} />
         </svg>
       </AbsoluteFill>
+      {props.grainOverlaySrc ? (
+        <AbsoluteFill style={{ pointerEvents: "none", opacity: Math.min(0.24, grainOpacity * 1.8), mixBlendMode: "overlay" }}>
+          <Img
+            src={staticFile(props.grainOverlaySrc)}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              transform: `scale(1.05) translate3d(${((frame % 3) - 1) * 0.8}%, ${((frame % 5) - 2) * 0.5}%, 0)`,
+            }}
+          />
+        </AbsoluteFill>
+      ) : null}
 
-      {/* Foreground edge vignette framing embedded typography */}
+      {/* Foreground edge vignette framing embedded typography (+ seeded torn_edge_vignette.png) */}
       <AbsoluteFill
         style={{
           pointerEvents: "none",
           background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 44%, rgba(0,0,0,${vignetteStrength.toFixed(2)}) 100%)`,
         }}
       />
+      {props.vignetteOverlaySrc && !hidePersistentChrome && outroOpacity <= 0.005 ? (
+        <AbsoluteFill
+          style={{
+            pointerEvents: "none",
+            opacity: Math.min(0.68, vignetteStrength * watermarkOpacity),
+          }}
+        >
+          <Img
+            src={staticFile(props.vignetteOverlaySrc)}
+            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+          />
+        </AbsoluteFill>
+      ) : null}
 
       {/* Foreground ornate editorial frame (fades cleanly out before white outro card) */}
       {!hidePersistentChrome && outroOpacity <= 0.005 ? (
@@ -1210,7 +1472,17 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: palette.bg, overflow: "hidden" }}>
-      {props.audioSrc ? <Audio src={staticFile(props.audioSrc)} /> : null}
+      {props.audioSrc ? <Audio src={staticFile(props.audioSrc)} volume={0.96} /> : null}
+      {(props.sfxEvents || []).map((ev, sIdx) => {
+        const startFrame = Math.max(0, Math.round((Number(ev.time_sec) || 0) * fps));
+        const durFrames = Math.max(6, Math.round(fps * 1.8));
+        if (!ev.src || startFrame >= Math.round(hookDur * fps)) return null;
+        return (
+          <Sequence key={`sfx-${sIdx}-${ev.sfx_kind}-${startFrame}`} from={startFrame} durationInFrames={durFrames}>
+            <Audio src={staticFile(ev.src)} volume={Math.min(0.32, Math.max(0.05, Number(ev.volume) || 0.2))} />
+          </Sequence>
+        );
+      })}
 
       {isRotated ? (
         <AbsoluteFill style={{ justifyContent: "center", alignItems: "center" }}>

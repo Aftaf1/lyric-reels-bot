@@ -804,6 +804,186 @@ def _composite_cutout_on_archival(
     return base.convert("RGB")
 
 
+_TRANSITION_TO_SFX = {
+    "whip_pan": ("whoosh.wav", "whoosh", 0.22),
+    "flash": ("sub_hit.wav", "sub_hit", 0.24),
+    "zoom_punch": ("sub_hit.wav", "sub_hit", 0.22),
+    "hard_cut": ("paper_flip.wav", "paper_flip", 0.18),
+}
+_SFX_KIND_FILES = {
+    "whoosh": "whoosh.wav",
+    "riser": "riser.wav",
+    "paper_flip": "paper_flip.wav",
+    "sub_hit": "sub_hit.wav",
+}
+
+
+def _stage_seeded_textures_and_cutouts(
+    media_dir: Path,
+    textures_dir: Path = Path("assets/textures"),
+    cutouts_dir: Path = Path("assets/cutouts"),
+) -> tuple[dict[str, str], list[str]]:
+    """Copy seeded overlay PNGs from assets/textures/ and transparent PNG cutouts from assets/cutouts/ into Remotion public media."""
+    overlay_map: dict[str, str] = {}
+    tex_out = media_dir / "textures"
+    mapping = {
+        "grainOverlaySrc": "film_grain_overlay.png",
+        "lightLeakOverlaySrc": "warm_light_leak.png",
+        "vignetteOverlaySrc": "torn_edge_vignette.png",
+    }
+    for prop_key, fname in mapping.items():
+        src = textures_dir / fname
+        if src.exists() and src.is_file() and src.stat().st_size > 100:
+            tex_out.mkdir(parents=True, exist_ok=True)
+            dst = tex_out / fname
+            shutil.copy2(src, dst)
+            overlay_map[prop_key] = f"media/textures/{fname}"
+
+    staged_cutouts: list[str] = []
+    usable = _load_local_cutouts(cutouts_dir)
+    if usable:
+        cut_out = media_dir / "cutouts"
+        cut_out.mkdir(parents=True, exist_ok=True)
+        for src in usable[:8]:
+            dst = cut_out / src.name
+            shutil.copy2(src, dst)
+            staged_cutouts.append(f"media/cutouts/{src.name}")
+    return overlay_map, staged_cutouts
+
+
+def _assign_scene_blocks_and_transitions(
+    scenes: list[dict[str, Any]],
+    drive_blueprint: Optional[dict[str, Any]],
+    viral_blueprint: Optional[dict[str, Any]],
+    asset_mode: str,
+    staged_cutouts: list[str],
+) -> list[dict[str, Any]]:
+    """Assign switchable sceneBlock, blueprint transitionIn, and optional staged transparent cutoutSrc to each scene."""
+    if not scenes:
+        return []
+    pacing_bp = viral_blueprint or drive_blueprint or {}
+    style_bp = drive_blueprint or viral_blueprint or {}
+    bp_transitions = list(pacing_bp.get("transition_types") or [])
+    first_2s_motion = float(pacing_bp.get("first_2s_motion_energy") or 0.0)
+    density_band = str(((style_bp.get("visual_density") or {}).get("density_band")) or "")
+    fallback_tx = ["zoom_punch", "whip_pan", "hard_cut", "flash"]
+
+    out: list[dict[str, Any]] = []
+    for idx, sc in enumerate(scenes):
+        entry = dict(sc)
+        st = float(entry.get("start_sec") or 0.0)
+        # Match nearest measured transition timestamp within +/- 0.8s
+        matched_tx = ""
+        if idx > 0 and bp_transitions:
+            near = [t for t in bp_transitions if abs(float(t.get("time_sec") or 0.0) - st) <= 0.8]
+            if near:
+                matched_tx = str(min(near, key=lambda t: abs(float(t.get("time_sec") or 0.0) - st)).get("type") or "")
+        if not matched_tx:
+            if idx == 0:
+                matched_tx = "flash" if first_2s_motion >= 0.05 else "zoom_punch"
+            else:
+                matched_tx = fallback_tx[idx % len(fallback_tx)]
+        if matched_tx not in {"hard_cut", "whip_pan", "flash", "zoom_punch"}:
+            matched_tx = "hard_cut"
+        entry["transitionIn"] = matched_tx
+
+        if entry.get("sceneBlock"):
+            block = str(entry["sceneBlock"])
+        elif idx == 0 and (first_2s_motion >= 0.04 or matched_tx in {"flash", "zoom_punch"}):
+            block = "EditorialTitleSlam"
+        elif asset_mode == "collage_editorial" or density_band == "layered_collage" or entry.get("foregroundSrc"):
+            # Alternate occasional breathing shot when >= 4 scenes so pacing feels editorial
+            block = "AtmosphericDepthScene" if (len(scenes) >= 4 and idx % 3 == 2) else "MultiPlaneCollageScene"
+        else:
+            block = "AtmosphericDepthScene"
+        entry["sceneBlock"] = block
+
+        if staged_cutouts and block == "MultiPlaneCollageScene":
+            entry["cutoutSrc"] = staged_cutouts[idx % len(staged_cutouts)]
+        out.append(entry)
+
+    # Guarantee block variety whenever there are >= 2 scenes.
+    if len(out) >= 2 and len({s.get("sceneBlock") for s in out}) == 1:
+        out[0]["sceneBlock"] = "EditorialTitleSlam" if out[0].get("sceneBlock") != "EditorialTitleSlam" else "MultiPlaneCollageScene"
+    return out
+
+
+def _build_sfx_events(
+    scenes: list[dict[str, Any]],
+    drive_blueprint: Optional[dict[str, Any]],
+    viral_blueprint: Optional[dict[str, Any]],
+    hook_duration: float,
+    media_dir: Path,
+    sfx_dir: Path = Path("assets/sfx"),
+    max_events: int = 8,
+    min_gap_sec: float = 0.65,
+) -> list[dict[str, Any]]:
+    """Stage seeded assets/sfx/*.wav files and map onset peaks + scene cuts to mix-safe Remotion <Audio> SFX events."""
+    if not sfx_dir or not sfx_dir.exists() or hook_duration <= 0.6:
+        return []
+    available: dict[str, Path] = {}
+    for fname in set(_SFX_KIND_FILES.values()):
+        cand = sfx_dir / fname
+        if cand.exists() and cand.is_file() and cand.stat().st_size > 200:
+            available[fname] = cand
+    if not available:
+        return []
+
+    sfx_out = media_dir / "sfx"
+    sfx_out.mkdir(parents=True, exist_ok=True)
+    for fname, src in available.items():
+        shutil.copy2(src, sfx_out / fname)
+
+    candidates: list[tuple[float, str, str, float]] = []  # (time_sec, fname, kind, vol)
+    # 1. Opening impact cue (subtle beneath track intro)
+    if "sub_hit.wav" in available:
+        candidates.append((0.04, "sub_hit.wav", "sub_hit", 0.25))
+
+    # 2. Scene cut transition SFX cues
+    for sc in scenes[1:]:
+        t_cut = float(sc.get("start_sec") or 0.0)
+        tx = str(sc.get("transitionIn") or "hard_cut")
+        fname, kind, vol = _TRANSITION_TO_SFX.get(tx, ("paper_flip.wav", "paper_flip", 0.18))
+        if fname in available and 0.25 <= t_cut <= hook_duration - 0.35:
+            candidates.append((round(t_cut, 3), fname, kind, vol))
+
+    # 3. Blueprint-measured audio transient peaks (viral preferred -> drive fallback)
+    sfx_bp = viral_blueprint if (viral_blueprint and viral_blueprint.get("sfx_timestamps")) else (drive_blueprint or {})
+    for peak in list(sfx_bp.get("sfx_timestamps") or [])[:12]:
+        ts = float(peak.get("time_sec") or 0.0)
+        if not (0.20 <= ts <= hook_duration - 0.30):
+            continue
+        kind = str(peak.get("sfx_kind") or "whoosh")
+        fname = _SFX_KIND_FILES.get(kind, "whoosh.wav")
+        if fname not in available:
+            continue
+        strength = clamp(float(peak.get("strength") or 0.5), 0.2, 1.0)
+        vol = round(0.12 + 0.12 * strength, 3)
+        candidates.append((round(ts, 3), fname, kind, vol))
+
+    # 4. Pre-outro riser swell leading into the final white outro card
+    if "riser.wav" in available and hook_duration >= 2.6:
+        candidates.append((round(max(0.4, hook_duration - 1.55), 3), "riser.wav", "riser", 0.18))
+
+    # Sort & space out events so SFX never clutter the vocal mix.
+    candidates.sort(key=lambda item: item[0])
+    chosen: list[dict[str, Any]] = []
+    for ts, fname, kind, vol in candidates:
+        if len(chosen) >= max_events:
+            break
+        if chosen and (ts - chosen[-1]["time_sec"]) < min_gap_sec:
+            continue
+        chosen.append(
+            {
+                "time_sec": round(clamp(ts, 0.0, max(0.0, hook_duration - 0.15)), 3),
+                "src": f"media/sfx/{fname}",
+                "sfx_kind": kind,
+                "volume": round(clamp(vol, 0.08, 0.32), 3),
+            }
+        )
+    return chosen
+
+
 def _prepare_dropin_video_clips(
     clips_dir: Path,
     shots: list[dict],
@@ -1263,6 +1443,8 @@ def run(
     drive_blueprint: Optional[dict[str, Any]] = None,
     viral_blueprint: Optional[dict[str, Any]] = None,
     cutouts_dir: Path = Path("assets/cutouts"),
+    textures_dir: Path = Path("assets/textures"),
+    sfx_dir: Path = Path("assets/sfx"),
 ) -> dict:
     """Prepare media assets & word-synced props and render output/reel.mp4 with Remotion."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1325,6 +1507,9 @@ def run(
             "viral_src": (viral_blueprint or {}).get("source_video"),
             "cuts": [s["start_sec"] for s in shots],
             "bg": palette.get("bg"),
+            "textures": sorted(p.name for p in textures_dir.glob("*.png")) if textures_dir.exists() else [],
+            "sfx": sorted(p.name for p in sfx_dir.glob("*.wav")) if sfx_dir.exists() else [],
+            "cutouts": [p.name for p in _load_local_cutouts(cutouts_dir)[:8]],
         },
         sort_keys=True,
     )
@@ -1350,10 +1535,14 @@ def run(
     scenes: list[dict[str, Any]] = []
     visual_source = ""
     paper_texture_src = ""
+    overlay_map: dict[str, str] = {}
+    sfx_events: list[dict[str, Any]] = []
 
     if reuse_existing_media and media_meta_path.exists():
         meta = load_json(media_meta_path, default={}) or {}
         cached_scenes = meta.get("scenes") or []
+        cached_overlays = dict(meta.get("overlay_map") or {})
+        cached_sfx = list(meta.get("sfx_events") or [])
         audio_m4a = media_dir / "audio_mastered.m4a"
         cached_paper = str(meta.get("paper_texture_src") or "")
         paper_ok = (not cached_paper) or (remotion_dir / "public" / cached_paper).exists()
@@ -1361,6 +1550,12 @@ def run(
             (not sc.get("foregroundSrc")) or (remotion_dir / "public" / str(sc["foregroundSrc"])).exists()
             for sc in cached_scenes
         )
+        cutouts_ok = all(
+            (not sc.get("cutoutSrc")) or (remotion_dir / "public" / str(sc["cutoutSrc"])).exists()
+            for sc in cached_scenes
+        )
+        overlays_ok = all((remotion_dir / "public" / str(p)).exists() for p in cached_overlays.values())
+        sfx_ok = all((remotion_dir / "public" / str(ev.get("src") or "")).exists() for ev in cached_sfx)
         files_ok = (
             meta.get("aspect_mode") == aspect_mode
             and meta.get("asset_mode", DEFAULT_ASSET_MODE) == asset_mode
@@ -1369,12 +1564,17 @@ def run(
             and audio_m4a.exists()
             and paper_ok
             and inserts_ok
+            and cutouts_ok
+            and overlays_ok
+            and sfx_ok
             and all((remotion_dir / "public" / str(sc.get("src") or "")).exists() for sc in cached_scenes)
             and abs(float(meta.get("total_dur") or 0.0) - total_dur) < 0.05
         )
         if files_ok:
             scenes = cached_scenes
             paper_texture_src = cached_paper
+            overlay_map = cached_overlays
+            sfx_events = cached_sfx
             visual_source = f"{meta.get('visual_source', 'cached')}:reused"
             reused = True
             print(f"[renderer] Reusing staged media assets ({visual_source}, aspect={aspect_mode}, mode={asset_mode}).")
@@ -1391,6 +1591,12 @@ def run(
             tex_file = media_dir / "paper_texture.jpg"
             _generate_paper_parchment_texture(palette, vw, vh, tex_file)
             paper_texture_src = "media/paper_texture.jpg"
+
+        overlay_map, staged_cutouts = _stage_seeded_textures_and_cutouts(
+            media_dir,
+            textures_dir=textures_dir,
+            cutouts_dir=cutouts_dir,
+        )
 
         # Drop-in video clips take priority over generated/fetched background artwork
         scenes = _prepare_dropin_video_clips(
@@ -1427,6 +1633,28 @@ def run(
                 frame_style=frame_style,
                 cutouts_dir=cutouts_dir,
             )
+
+        scenes = _assign_scene_blocks_and_transitions(
+            scenes,
+            drive_blueprint=drive_blueprint,
+            viral_blueprint=viral_blueprint,
+            asset_mode=asset_mode,
+            staged_cutouts=staged_cutouts,
+        )
+        sfx_events = _build_sfx_events(
+            scenes,
+            drive_blueprint=drive_blueprint,
+            viral_blueprint=viral_blueprint,
+            hook_duration=hook_duration,
+            media_dir=media_dir,
+            sfx_dir=sfx_dir,
+        )
+        if overlay_map or sfx_events:
+            print(
+                f"[renderer] Staged seeded overlays={sorted(overlay_map.keys())}, "
+                f"cutouts={len(staged_cutouts)}, sfx_events={len(sfx_events)}."
+            )
+
         save_json(
             media_meta_path,
             {
@@ -1435,6 +1663,8 @@ def run(
                 "frame_style": frame_style,
                 "blueprint_sig": blueprint_sig,
                 "paper_texture_src": paper_texture_src,
+                "overlay_map": overlay_map,
+                "sfx_events": sfx_events,
                 "total_dur": round(total_dur, 3),
                 "visual_source": visual_source,
                 "scenes": scenes,
@@ -1491,10 +1721,14 @@ def run(
         "assetMode": asset_mode,
         "paperTextureSrc": paper_texture_src,
         "paperTextureOpacity": round(paper_texture_opacity, 3),
+        "grainOverlaySrc": overlay_map.get("grainOverlaySrc", ""),
+        "lightLeakOverlaySrc": overlay_map.get("lightLeakOverlaySrc", ""),
+        "vignetteOverlaySrc": overlay_map.get("vignetteOverlaySrc", ""),
         "frameStyle": frame_style,
         "enableCollageFrames": bool(asset_mode == "collage_editorial"),
         "driveBlueprint": drive_blueprint,
         "viralBlueprint": viral_blueprint,
+        "sfxEvents": sfx_events,
         "beats": beats,
         "scenes": scenes,
         "phrases": phrases,
@@ -1539,6 +1773,9 @@ def run(
         "asset_mode": asset_mode,
         "frame_style": frame_style,
         "paper_texture_src": paper_texture_src,
+        "overlay_textures": sorted(overlay_map.keys()),
+        "sfx_event_count": len(sfx_events),
+        "scene_blocks": [str(sc.get("sceneBlock") or "") for sc in scenes],
         "drive_blueprint_used": bool(drive_blueprint),
         "viral_blueprint_used": bool(viral_blueprint),
         "blueprint_palette_adopted": bool(palette_adopted),

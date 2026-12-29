@@ -114,6 +114,18 @@ def _choose_branding_mode(archetype: dict, audio_mode: str, track_info: dict) ->
     return str(archetype.get("branding_affinity") or "minimal_watermark")
 
 
+def _choose_frame_style(archetype: dict) -> str:
+    """Pick an editorial frame style harmonized with the benchmark archetype mood."""
+    raw = f"{archetype.get('id', '')} {archetype.get('name', '')} {' '.join(archetype.get('mood_tags') or [])}".lower()
+    if any(k in raw for k in ("gothic", "academia", "baroque", "museum", "crimson", "antique", "gold")):
+        return "ornate_gold"
+    if any(k in raw for k in ("painterly", "storybook", "celestial", "romance", "surreal", "warm", "dream")):
+        return "double_museum"
+    if any(k in raw for k in ("noir", "35mm", "film", "neon", "wong", "rain", "bw", "stark")):
+        return "film_border"
+    return "thin_editorial"
+
+
 def _build_shots(
     phrases: list[dict],
     archetype: dict,
@@ -146,7 +158,9 @@ def _build_shots(
         cam_hint = CAMERA_PROMPT_MAP[cam]
         base_prompt = str(phrase.get("image_prompt") or phrase.get("metaphor_concept") or "").strip()
         final_prompt = (
-            f"{cam_hint}. {base_prompt}. Original visual direction: {art_style_summary}. {palette_desc}. "
+            f"{cam_hint}. {base_prompt}. Original visual direction: {art_style_summary}. "
+            "Fine-art editorial archival collage aesthetic, layered chiaroscuro depth, rich painterly paper texture. "
+            f"{palette_desc}. "
             "No text, no typography, no words, no letters, no logo, no watermark."
         )
 
@@ -198,10 +212,9 @@ def run(
     chosen_palette = dict(chosen_arch["color_palette"])
     custom_art_style = str(chosen_arch["art_direction_prompt"])
     original_concept = (
-        f"Dynamic multi-plane anime/romantic character illustration collage with rich textured depth overlays for '{track_info.get('title')}' by {track_info.get('artist')}."
+        f"Original visual essay for '{track_info.get('title')}' anchored in {metaphor_plan.get('emotional_arc') or 'quiet emotional tension'}, "
+        f"tailored beyond the '{chosen_arch['name']}' craft benchmark."
     )
-    custom_art_style = "high-energy cinematic anime collage illustration, vibrant multi-plane character cutouts, textured depth overlays, pop art framing, rich saturated color palette, premium music video aesthetic, zero flat stock, zero blur-only background"
-    chosen_palette = {"bg": "#0D0B12", "primary": "#D97706", "secondary": "#831843", "text": "#FFFBEB", "accent": "#F59E0B"}
     requested_cameras: list[str] | None = None
     rationale = "Selected freshest mood-matched quality benchmark and tailored visual direction to this song."
     source = "playbook_director"
@@ -309,6 +322,11 @@ def run(
     font_pair = dict(chosen_arch.get("typography_pair") or {})
     if metaphor_plan.get("script_mode") == "native" and metaphor_plan.get("script_font_hint"):
         font_pair["native_script_font"] = metaphor_plan["script_font_hint"]
+    font_pair.setdefault("script_font", "Pinyon Script")
+    font_pair.setdefault("display_condensed_font", "Bodoni Moda")
+
+    frame_style = _choose_frame_style(chosen_arch)
+    asset_mode = str(rcfg.get("asset_mode") or "collage_editorial")
 
     rec_defaults = mpb.get("recommended_render_defaults") or {}
     grain_val = rcfg.get("grain_strength")
@@ -339,6 +357,8 @@ def run(
         "aspect_ratio_mode": chosen_aspect,
         "show_rotate_icon": chosen_aspect == "rotated_16_9",
         "rotate_icon_sec": 1.0 if chosen_aspect == "rotated_16_9" else 0.0,
+        "asset_mode": asset_mode,
+        "frame_style": frame_style,
         "font_pairing": font_pair,
         "audio_mode": chosen_audio,
         "branding_mode": chosen_branding,

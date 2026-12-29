@@ -1,13 +1,18 @@
-"""Agent 7: Remotion Motion-Design Renderer (with drop-in video clip support).
+"""Agent 7: Remotion Motion-Design Renderer (multi-plane editorial collage + drop-in clips).
 
 Pipeline:
   1. Audio mastering via FFmpeg (`master_audio`: audio_mode + loudnorm + 0.2s fades).
   2. Beat detection via `librosa` (with FFmpeg PCM onset fallback).
-  3. Background visuals preparation:
+  3. Multi-plane visuals preparation:
+       - Generates a tactile parchment/paper texture (`media/paper_texture.jpg`) so
+         foreground grain and texture blend over both artwork and typography.
        - If `.mp4`/`.mov`/`.webm` clips exist in `assets/clips/`, auto-trim,
-         scale/crop to the active aspect mode, palette-grade, and strip audio.
-       - Otherwise generate 5–6 cohesive visuals via Cloudflare Workers AI FLUX
-         (with palette-matched procedural fallback unless `STRICT_VISUALS=true`).
+         scale/crop to the active aspect mode, palette-grade, strip audio, and
+         optionally layer archival collage frames/inserts in `collage_editorial` mode.
+       - Otherwise build layered scenes using Cloudflare Workers AI FLUX, optional
+         Unsplash/Pexels editorial queries, keyless public-domain museum Open Access
+         artwork (Art Institute of Chicago / Met Museum), and archival procedural art,
+         plus distinct midground cutout/plate inserts (`media/insert_*.jpg`).
   4. Write `output/remotion_props.json` (UTF-8) using exact word-level timestamps
      from `agents/lyric_sync.py`.
   5. Render 9:16 `LyricReel` via `node remotion/render.mjs` -> `output/reel.mp4`.
@@ -21,12 +26,13 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 from typing import Any, Optional
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 import requests
 
 from agents.utils import clamp, env_bool, load_json, parse_hex_color, save_json
@@ -39,6 +45,26 @@ ROTATED_W = 1920
 ROTATED_H = 1080
 BG_HEADROOM = 1.12
 CROSS_DISSOLVE_SEC = 0.6
+
+DEFAULT_ASSET_MODE = "collage_editorial"
+VALID_ASSET_MODES = {"collage_editorial", "dropin_clips", "artwork"}
+CUTOUT_SHAPES = ["arch", "oval_frame", "torn_paper", "editorial_rect", "polaroid"]
+FRAME_STYLES = ["ornate_gold", "double_museum", "thin_editorial", "film_border"]
+ROMAN_NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+ARTIC_SEARCH_URL = "https://api.artic.edu/api/v1/artworks/search"
+MET_SEARCH_URL = "https://collectionapi.metmuseum.org/public/collection/v1/search"
+MET_OBJECT_URL = "https://collectionapi.metmuseum.org/public/collection/v1/objects"
+UNSPLASH_SEARCH_URL = "https://api.unsplash.com/search/photos"
+PEXELS_SEARCH_URL = "https://api.pexels.com/v1/search"
+EDITORIAL_USER_AGENT = "lyric-reels-bot/1.0 (editorial collage pipeline)"
+_QUERY_STOPWORDS = {
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "with", "and", "or", "by", "from",
+    "into", "onto", "that", "this", "is", "are", "was", "were", "be", "being", "been", "as",
+    "its", "their", "his", "her", "our", "your", "no", "not", "shot", "image", "frame", "scene",
+    "camera", "cinematic", "style", "original", "visual", "essay", "beyond", "craft", "benchmark",
+    "tailored", "anchored", "aesthetic", "editorial", "fine", "art", "mood", "color", "palette",
+    "soft", "warm", "dark", "light", "lighting", "texture", "depth", "close", "wide", "very",
+}
 
 
 def probe_duration(media_path: Path) -> float:
@@ -225,6 +251,300 @@ def _cover_crop(img: Image.Image, target_w: int, target_h: int) -> Image.Image:
     return rgb.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
 
+def _choose_asset_mode(creative_plan: dict, render_config: dict) -> str:
+    env_mode = os.getenv("ASSET_MODE", "").strip().lower()
+    if env_mode in VALID_ASSET_MODES:
+        return env_mode
+    for candidate in (render_config.get("asset_mode"), creative_plan.get("asset_mode")):
+        norm = str(candidate or "").strip().lower()
+        if norm in VALID_ASSET_MODES:
+            return norm
+    return DEFAULT_ASSET_MODE
+
+
+def _build_editorial_query(shot: dict, creative_plan: dict) -> str:
+    raw_hint = str(shot.get("editorial_query") or "").strip()
+    if raw_hint:
+        return raw_hint[:100]
+    raw_text = " ".join(
+        [
+            str(shot.get("metaphor_concept") or ""),
+            str(shot.get("flux_prompt") or "")[:140],
+            str(creative_plan.get("original_concept") or "")[:120],
+        ]
+    ).lower()
+    tokens = re.findall(r"[a-z]{4,}", raw_text)
+    keywords: list[str] = []
+    for tok in tokens:
+        if tok in _QUERY_STOPWORDS or tok in keywords:
+            continue
+        keywords.append(tok)
+        if len(keywords) >= 4:
+            break
+    if not keywords:
+        return "romantic oil painting chiaroscuro portrait"
+    return " ".join(keywords)
+
+
+def _download_image_from_url(url: str, timeout: int = 15) -> Optional[Image.Image]:
+    if not url or not url.startswith(("http://", "https://")):
+        return None
+    try:
+        resp = requests.get(
+            url,
+            headers={"User-Agent": EDITORIAL_USER_AGENT},
+            timeout=timeout,
+        )
+        if resp.status_code != 200 or not resp.content:
+            return None
+        decoded = Image.open(BytesIO(resp.content))
+        decoded.load()
+        if min(decoded.size) < 280:
+            return None
+        return decoded.convert("RGB")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _fetch_public_domain_museum_art(
+    query: str,
+    count: int = 2,
+    timeout: int = 12,
+    skip_ids: Optional[set[str]] = None,
+) -> list[tuple[Image.Image, str]]:
+    """Query keyless public-domain Open Access museum APIs (Art Institute of Chicago -> Met fallback)."""
+    results: list[tuple[Image.Image, str]] = []
+    seen = set(skip_ids or set())
+    headers = {"User-Agent": EDITORIAL_USER_AGENT}
+
+    # 1. Art Institute of Chicago Open Access (IIIF public domain)
+    try:
+        resp = requests.get(
+            ARTIC_SEARCH_URL,
+            params={
+                "q": query,
+                "query[term][is_public_domain]": "true",
+                "fields": "id,title,image_id",
+                "limit": max(6, count * 3),
+            },
+            headers=headers,
+            timeout=timeout,
+        )
+        if resp.status_code == 200:
+            payload = resp.json() or {}
+            iiif_base = str(((payload.get("config") or {}).get("iiif_url")) or "https://www.artic.edu/iiif/2").rstrip("/")
+            for item in payload.get("data") or []:
+                image_id = str(item.get("image_id") or "").strip()
+                if not image_id:
+                    continue
+                uid = f"artic:{image_id}"
+                if uid in seen:
+                    continue
+                seen.add(uid)
+                img_url = f"{iiif_base}/{image_id}/full/843,/0/default.jpg"
+                img = _download_image_from_url(img_url, timeout=timeout)
+                if img is not None:
+                    results.append((img, uid))
+                    if len(results) >= count:
+                        return results
+    except Exception as exc:  # noqa: BLE001
+        print(f"[renderer] Art Institute search skipped ({exc}).")
+
+    # 2. Metropolitan Museum of Art Open Access fallback
+    try:
+        search_resp = requests.get(
+            MET_SEARCH_URL,
+            params={"hasImages": "true", "isPublicDomain": "true", "q": query},
+            headers=headers,
+            timeout=timeout,
+        )
+        if search_resp.status_code == 200:
+            object_ids = (search_resp.json() or {}).get("objectIDs") or []
+            for oid in object_ids[: max(6, count * 3)]:
+                uid = f"met:{oid}"
+                if uid in seen:
+                    continue
+                seen.add(uid)
+                obj_resp = requests.get(f"{MET_OBJECT_URL}/{oid}", headers=headers, timeout=timeout)
+                if obj_resp.status_code != 200:
+                    continue
+                obj = obj_resp.json() or {}
+                if not obj.get("isPublicDomain"):
+                    continue
+                img_url = str(obj.get("primaryImageSmall") or obj.get("primaryImage") or "").strip()
+                img = _download_image_from_url(img_url, timeout=timeout)
+                if img is not None:
+                    results.append((img, uid))
+                    if len(results) >= count:
+                        return results
+    except Exception as exc:  # noqa: BLE001
+        print(f"[renderer] Met Museum search skipped ({exc}).")
+
+    return results
+
+
+def _fetch_editorial_stock_image(
+    query: str,
+    unsplash_key: str = "",
+    pexels_key: str = "",
+    count: int = 2,
+    timeout: int = 12,
+    skip_ids: Optional[set[str]] = None,
+) -> list[tuple[Image.Image, str]]:
+    """Fetch editorial fine-art/archival photos from Unsplash or Pexels when API keys are set."""
+    results: list[tuple[Image.Image, str]] = []
+    seen = set(skip_ids or set())
+    editorial_q = f"{query} fine art archival vintage editorial"
+
+    if unsplash_key:
+        try:
+            resp = requests.get(
+                UNSPLASH_SEARCH_URL,
+                params={"query": editorial_q, "orientation": "portrait", "per_page": max(4, count * 2)},
+                headers={"Authorization": f"Client-ID {unsplash_key}", "User-Agent": EDITORIAL_USER_AGENT},
+                timeout=timeout,
+            )
+            if resp.status_code == 200:
+                for item in (resp.json() or {}).get("results") or []:
+                    pid = f"unsplash:{item.get('id')}"
+                    if not item.get("id") or pid in seen:
+                        continue
+                    seen.add(pid)
+                    urls = item.get("urls") or {}
+                    img_url = str(urls.get("regular") or urls.get("full") or "").strip()
+                    img = _download_image_from_url(img_url, timeout=timeout)
+                    if img is not None:
+                        results.append((img, pid))
+                        if len(results) >= count:
+                            return results
+        except Exception as exc:  # noqa: BLE001
+            print(f"[renderer] Unsplash editorial fetch skipped ({exc}).")
+
+    if pexels_key and len(results) < count:
+        try:
+            resp = requests.get(
+                PEXELS_SEARCH_URL,
+                params={"query": editorial_q, "orientation": "portrait", "per_page": max(4, count * 2)},
+                headers={"Authorization": pexels_key, "User-Agent": EDITORIAL_USER_AGENT},
+                timeout=timeout,
+            )
+            if resp.status_code == 200:
+                for item in (resp.json() or {}).get("photos") or []:
+                    pid = f"pexels:{item.get('id')}"
+                    if not item.get("id") or pid in seen:
+                        continue
+                    seen.add(pid)
+                    src = item.get("src") or {}
+                    img_url = str(src.get("large2x") or src.get("large") or src.get("portrait") or "").strip()
+                    img = _download_image_from_url(img_url, timeout=timeout)
+                    if img is not None:
+                        results.append((img, pid))
+                        if len(results) >= count:
+                            return results
+        except Exception as exc:  # noqa: BLE001
+            print(f"[renderer] Pexels editorial fetch skipped ({exc}).")
+
+    return results
+
+
+def _generate_paper_parchment_texture(palette: dict, w: int, h: int, dest_path: Path) -> Path:
+    """Generate a tactile archival parchment/paper fiber + halftone grain texture offline."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(2026)
+
+    # Low-frequency parchment blotches
+    low = rng.normal(128.0, 22.0, (max(16, h // 32), max(16, w // 32))).astype(np.float32)
+    low_img = Image.fromarray(np.clip(low, 0, 255).astype(np.uint8), mode="L").resize((w, h), Image.Resampling.BICUBIC)
+    low_arr = np.asarray(low_img, dtype=np.float32)
+
+    # Mid-frequency fibrous paper grain
+    mid = rng.normal(0.0, 14.0, (max(32, h // 6), max(32, w // 6))).astype(np.float32)
+    mid_img = Image.fromarray(np.clip(mid + 128.0, 0, 255).astype(np.uint8), mode="L").resize((w, h), Image.Resampling.BILINEAR)
+    mid_arr = np.asarray(mid_img, dtype=np.float32) - 128.0
+
+    # Fine tooth / stipple noise + subtle horizontal laid-paper ribs
+    fine = rng.normal(0.0, 10.5, (h, w)).astype(np.float32)
+    y_idx = np.arange(h, dtype=np.float32)[:, None]
+    ribs = np.sin(y_idx * (2.0 * np.pi / 7.0)) * 3.8
+
+    luminance = np.clip(low_arr + mid_arr * 0.72 + fine * 0.65 + ribs, 24.0, 245.0)
+
+    # Subtle warm archival tint nudged by palette primary/text
+    text_rgb = np.array(parse_hex_color(palette.get("text", "#F4ECE0")), dtype=np.float32)
+    pri_rgb = np.array(parse_hex_color(palette.get("primary", "#B8944A")), dtype=np.float32)
+    tint = (0.72 * text_rgb + 0.28 * pri_rgb) / 255.0
+    tint = np.clip(tint * 0.25 + 0.78, 0.72, 1.06)
+
+    rgb = np.stack([luminance * tint[0], luminance * tint[1], luminance * tint[2]], axis=-1)
+    img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), mode="RGB")
+
+    # Delicate archival foxing specks and faint fiber scratches
+    draw = ImageDraw.Draw(img, "RGBA")
+    py_rng = random.Random(409)
+    for _ in range(180):
+        fx = py_rng.randint(0, w - 1)
+        fy = py_rng.randint(0, h - 1)
+        fr = py_rng.randint(1, 3)
+        draw.ellipse((fx - fr, fy - fr, fx + fr, fy + fr), fill=(72, 56, 40, py_rng.randint(18, 42)))
+    for _ in range(90):
+        sx = py_rng.randint(0, w - 1)
+        sy = py_rng.randint(0, h - 1)
+        dx = py_rng.randint(-42, 42)
+        dy = py_rng.randint(-12, 12)
+        alpha = py_rng.randint(12, 28)
+        col = (245, 238, 224, alpha) if py_rng.random() < 0.5 else (62, 48, 36, alpha)
+        draw.line((sx, sy, sx + dx, sy + dy), fill=col, width=1)
+
+    img.save(dest_path, format="JPEG", quality=88)
+    return dest_path
+
+
+def _prepare_collage_insert_image(
+    source_img: Image.Image,
+    target_w: int,
+    target_h: int,
+    palette: dict,
+    shot_idx: int,
+    secondary_crop: bool = False,
+) -> Image.Image:
+    """Create a high-contrast duotone/archival-graded midground cutout insert."""
+    rgb = source_img.convert("RGB")
+    if secondary_crop:
+        sw, sh = rgb.size
+        # Take an offset detail crop so midground insert feels distinct from background plane
+        cw = max(120, int(sw * 0.66))
+        ch = max(120, int(sh * 0.62))
+        x_fracs = [0.08, 0.28, 0.16, 0.32]
+        y_fracs = [0.10, 0.22, 0.28, 0.08]
+        x0 = min(sw - cw, max(0, int(sw * x_fracs[shot_idx % len(x_fracs)])))
+        y0 = min(sh - ch, max(0, int(sh * y_fracs[shot_idx % len(y_fracs)])))
+        rgb = rgb.crop((x0, y0, x0 + cw, y0 + ch))
+
+    cropped = _cover_crop(rgb, target_w, target_h)
+    cropped = ImageEnhance.Contrast(cropped).enhance(1.18)
+    cropped = ImageEnhance.Color(cropped).enhance(0.68)
+
+    arr = np.asarray(cropped, dtype=np.float32) / 255.0
+    lum = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2])[:, :, None]
+
+    shadow_rgb = np.array(parse_hex_color(palette.get("bg", "#101016")), dtype=np.float32) / 255.0
+    high_rgb = (
+        0.65 * (np.array(parse_hex_color(palette.get("text", "#F8F3EA")), dtype=np.float32) / 255.0)
+        + 0.35 * (np.array(parse_hex_color(palette.get("accent", "#E3C070")), dtype=np.float32) / 255.0)
+    )
+    split_toned = shadow_rgb * (1.0 - lum) + high_rgb * lum
+    blended = np.clip(arr * 0.66 + split_toned * 0.34, 0.0, 1.0)
+
+    # Subtle inner vignette so insert sits richly inside ornate/museum frames
+    yy = np.linspace(-1.0, 1.0, target_h, dtype=np.float32)[:, None]
+    xx = np.linspace(-1.0, 1.0, target_w, dtype=np.float32)[None, :]
+    radial = np.clip(np.sqrt(xx * xx + yy * yy) / 1.38, 0.0, 1.0)
+    vig = (1.0 - 0.34 * (radial ** 2.2))[:, :, None]
+
+    out = np.clip(blended * vig * 255.0, 0.0, 255.0).astype(np.uint8)
+    return Image.fromarray(out, mode="RGB")
+
+
 def _procedural_scene(palette: dict, shot_idx: int, perspective: str, w: int, h: int) -> Image.Image:
     bg = np.array(parse_hex_color(palette.get("bg", "#101018")), dtype=np.float32)
     pri = np.array(parse_hex_color(palette.get("primary", "#B8944A")), dtype=np.float32)
@@ -273,6 +593,67 @@ def _procedural_scene(palette: dict, shot_idx: int, perspective: str, w: int, h:
     return Image.alpha_composite(img, ov).convert("RGB")
 
 
+def _procedural_archival_scene(palette: dict, shot_idx: int, perspective: str, w: int, h: int) -> Image.Image:
+    """Richer archival/painterly fallback scene with subtle orbital geometry, brushstrokes, and grain."""
+    base_img = _procedural_scene(palette, shot_idx, perspective, w, h).convert("RGBA")
+    acc = parse_hex_color(palette.get("accent", "#E3C070"))
+    txt = parse_hex_color(palette.get("text", "#F8F3EA"))
+
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    rng = random.Random(709 + shot_idx * 53)
+
+    # Fine archival orbital & horizon geometry for editorial depth
+    cx = int(w * rng.uniform(0.38, 0.62))
+    cy = int(h * rng.uniform(0.32, 0.58))
+    for r_frac, alpha in ((0.24, 34), (0.36, 22), (0.49, 14)):
+        r = int(min(w, h) * r_frac)
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(*acc, alpha), width=2)
+    draw.line((0, cy, w, cy), fill=(*txt, 16), width=1)
+    draw.line((cx, 0, cx, h), fill=(*txt, 14), width=1)
+
+    # Subtle layered gouache/brushstroke arcs
+    for _ in range(18):
+        x0 = rng.randint(-w // 5, w)
+        y0 = rng.randint(0, h)
+        span_w = rng.randint(w // 4, w // 2)
+        span_h = rng.randint(40, 180)
+        color = acc if rng.random() < 0.45 else txt
+        draw.arc(
+            (x0, y0, x0 + span_w, y0 + span_h),
+            start=rng.randint(0, 180),
+            end=rng.randint(185, 355),
+            fill=(*color, rng.randint(14, 28)),
+            width=rng.randint(2, 6),
+        )
+
+    composited = Image.alpha_composite(base_img, overlay).convert("RGB")
+    # Inject tactile archival stipple grain directly into offline fallback canvas
+    arr = np.asarray(composited, dtype=np.float32)
+    np_rng = np.random.default_rng(1300 + shot_idx)
+    grain = np_rng.normal(0.0, 5.2, (h, w, 1)).astype(np.float32)
+    return Image.fromarray(np.clip(arr + grain, 0.0, 255.0).astype(np.uint8), mode="RGB")
+
+
+def _insert_dimensions(vw: int, vh: int, cutout_shape: str) -> tuple[int, int]:
+    is_landscape = vw > vh
+    if cutout_shape == "oval_frame":
+        w = int(vw * (0.28 if is_landscape else 0.54))
+        h = int(w * 1.24)
+    elif cutout_shape == "polaroid":
+        w = int(vw * (0.28 if is_landscape else 0.58))
+        h = int(w * 1.12)
+    elif cutout_shape == "arch":
+        w = int(vw * (0.28 if is_landscape else 0.58))
+        h = int(w * 1.32)
+    else:
+        w = int(vw * (0.30 if is_landscape else 0.60))
+        h = int(w * 1.22)
+    w = max(240, min(680, w + (w % 2)))
+    h = max(260, min(860, h + (h % 2)))
+    return w, h
+
+
 def _prepare_dropin_video_clips(
     clips_dir: Path,
     shots: list[dict],
@@ -282,6 +663,11 @@ def _prepare_dropin_video_clips(
     fps: int,
     media_dir: Path,
     cross_dissolve_sec: float = CROSS_DISSOLVE_SEC,
+    asset_mode: str = DEFAULT_ASSET_MODE,
+    creative_plan: Optional[dict] = None,
+    frame_style: str = "ornate_gold",
+    unsplash_key: str = "",
+    pexels_key: str = "",
 ) -> list[dict[str, Any]]:
     """Auto-trim, crop/scale, color-grade, and strip audio from drop-in clips in assets/clips/."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -301,6 +687,8 @@ def _prepare_dropin_video_clips(
     gm = round(((acc_g / 255.0) - 0.5) * 0.14, 3)
     bm = round(((acc_b / 255.0) - 0.5) * 0.14, 3)
 
+    use_collage = asset_mode == "collage_editorial"
+    used_ids: set[str] = set()
     scenes: list[dict[str, Any]] = []
     for idx, shot in enumerate(shots):
         clip = found[idx % len(found)]
@@ -341,17 +729,39 @@ def _prepare_dropin_video_clips(
             ],
             check=True,
         )
-        scenes.append(
-            {
-                "index": shot["index"],
-                "kind": "video",
-                "src": f"media/{out_name}",
-                "start_sec": shot["start_sec"],
-                "end_sec": shot["end_sec"],
-                "duration_sec": shot["duration_sec"],
-                "camera_motion": shot.get("camera_motion", "zoom_in"),
-            }
-        )
+        scene_entry: dict[str, Any] = {
+            "index": shot["index"],
+            "kind": "video",
+            "src": f"media/{out_name}",
+            "start_sec": shot["start_sec"],
+            "end_sec": shot["end_sec"],
+            "duration_sec": shot["duration_sec"],
+            "camera_motion": shot.get("camera_motion", "zoom_in"),
+            "assetSource": "dropin_video",
+        }
+        if use_collage:
+            cutout_shape = CUTOUT_SHAPES[idx % len(CUTOUT_SHAPES)]
+            scene_frame_style = frame_style if frame_style in FRAME_STYLES else FRAME_STYLES[idx % len(FRAME_STYLES)]
+            query = _build_editorial_query(shot, creative_plan or {})
+            inserts = _fetch_public_domain_museum_art(query, count=1, skip_ids=used_ids)
+            if not inserts and (unsplash_key or pexels_key):
+                inserts = _fetch_editorial_stock_image(
+                    query, unsplash_key=unsplash_key, pexels_key=pexels_key, count=1, skip_ids=used_ids
+                )
+            scene_entry["cutoutShape"] = cutout_shape
+            scene_entry["frameStyle"] = scene_frame_style
+            scene_entry["parallaxFactor"] = round(1.36 + (idx % 3) * 0.09, 2)
+            scene_entry["accentLabel"] = f"PLATE {ROMAN_NUMERALS[idx % len(ROMAN_NUMERALS)]}"
+            if inserts:
+                insert_img, insert_uid = inserts[0]
+                used_ids.add(insert_uid)
+                iw, ih = _insert_dimensions(vw, vh, cutout_shape)
+                graded = _prepare_collage_insert_image(insert_img, iw, ih, palette, idx, secondary_crop=False)
+                insert_name = f"insert_{idx}.jpg"
+                graded.save(media_dir / insert_name, format="JPEG", quality=90)
+                scene_entry["foregroundSrc"] = f"media/{insert_name}"
+                scene_entry["assetSource"] = f"dropin_video+{insert_uid.split(':')[0]}"
+        scenes.append(scene_entry)
     print(f"[renderer] Prepared {len(scenes)} graded video clip scene(s) from {clips_dir} ({len(found)} source clip(s)).")
     return scenes
 
@@ -366,6 +776,10 @@ def _prepare_artwork_scenes(
     fw: int,
     fh: int,
     media_dir: Path,
+    asset_mode: str = DEFAULT_ASSET_MODE,
+    unsplash_key: str = "",
+    pexels_key: str = "",
+    frame_style: str = "ornate_gold",
 ) -> tuple[list[dict[str, Any]], str]:
     target_w = int(round(vw * BG_HEADROOM))
     target_h = int(round(vh * BG_HEADROOM))
@@ -375,15 +789,34 @@ def _prepare_artwork_scenes(
     model_name = os.getenv("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip() or "@cf/black-forest-labs/flux-1-schnell"
     strict_visuals = env_bool("STRICT_VISUALS", default=False)
     palette = creative_plan.get("color_palette") or {}
+    use_collage = asset_mode == "collage_editorial"
+
     scenes: list[dict[str, Any]] = []
-    flux_ok = 0
+    source_counts: dict[str, int] = {}
+    used_external_ids: set[str] = set()
+    museum_cache: dict[str, list[tuple[Image.Image, str]]] = {}
+
+    def bump(tag: str) -> None:
+        source_counts[tag] = source_counts.get(tag, 0) + 1
 
     for idx, shot in enumerate(shots):
         img: Optional[Image.Image] = None
+        bg_source = ""
+        insert_raw: Optional[Image.Image] = None
+        insert_source = ""
+        query = _build_editorial_query(shot, creative_plan)
+
+        # 1. Primary background plane: Cloudflare FLUX (enriched for archival collage depth)
         if cf_account_id and cf_api_token:
             url = f"https://api.cloudflare.com/client/v4/accounts/{cf_account_id}/ai/run/{model_name}"
             headers = {"Authorization": f"Bearer {cf_api_token}", "Content-Type": "application/json"}
-            prompt_str = str(shot["flux_prompt"])[:2000]
+            prompt_str = str(shot["flux_prompt"])
+            if use_collage and "archival" not in prompt_str.lower():
+                prompt_str = (
+                    f"{prompt_str} Fine-art editorial archival collage aesthetic, layered chiaroscuro depth, "
+                    "no text, no words, no letters, no watermark."
+                )
+            prompt_str = prompt_str[:2000]
             for attempt_idx, payload in enumerate(
                 [{"prompt": prompt_str, "steps": 4, "width": fw, "height": fh}, {"prompt": prompt_str, "steps": 4}]
             ):
@@ -409,35 +842,104 @@ def _prepare_artwork_scenes(
                     decoded = Image.open(BytesIO(raw_bytes))
                     decoded.load()
                     img = _cover_crop(decoded, target_w, target_h)
-                    flux_ok += 1
+                    bg_source = "cloudflare_flux"
                     break
                 except Exception as exc:  # noqa: BLE001
                     if attempt_idx == 1:
-                        if strict_visuals:
-                            raise RuntimeError(f"FLUX failed for shot {shot['index']}: {exc}") from exc
-                        print(f"[renderer] FLUX shot {shot['index']} failed ({exc}); using procedural artwork fallback.")
-        elif strict_visuals:
-            raise RuntimeError("CF_ACCOUNT_ID/CF_API_TOKEN missing and STRICT_VISUALS=true.")
+                        print(f"[renderer] FLUX shot {shot['index']} failed ({exc}); trying editorial/museum fallback.")
 
+        # 2. Optional Unsplash / Pexels editorial stock (only when API keys are set)
+        editorial_pool: list[tuple[Image.Image, str]] = []
+        if use_collage and (unsplash_key or pexels_key):
+            need_editorial = 2 if img is None else 1
+            editorial_pool = _fetch_editorial_stock_image(
+                query,
+                unsplash_key=unsplash_key,
+                pexels_key=pexels_key,
+                count=need_editorial,
+                skip_ids=used_external_ids,
+            )
+            if img is None and editorial_pool:
+                cand_img, cand_uid = editorial_pool.pop(0)
+                used_external_ids.add(cand_uid)
+                img = _cover_crop(cand_img, target_w, target_h)
+                bg_source = cand_uid.split(":")[0]
+            if editorial_pool:
+                ins_img, ins_uid = editorial_pool.pop(0)
+                used_external_ids.add(ins_uid)
+                insert_raw = ins_img
+                insert_source = ins_uid.split(":")[0]
+
+        # 3. Keyless public-domain museum Open Access artwork (Art Institute of Chicago / Met Museum)
+        if use_collage and (img is None or insert_raw is None):
+            cached = museum_cache.get(query)
+            if cached is None:
+                cached = _fetch_public_domain_museum_art(query, count=2, skip_ids=used_external_ids)
+                museum_cache[query] = list(cached)
+            while cached and img is None:
+                cand_img, cand_uid = cached.pop(0)
+                if cand_uid in used_external_ids:
+                    continue
+                used_external_ids.add(cand_uid)
+                img = _cover_crop(cand_img, target_w, target_h)
+                bg_source = cand_uid.split(":")[0]
+            while cached and insert_raw is None:
+                ins_img, ins_uid = cached.pop(0)
+                if ins_uid in used_external_ids:
+                    continue
+                used_external_ids.add(ins_uid)
+                insert_raw = ins_img
+                insert_source = ins_uid.split(":")[0]
+
+        # 4. Strict check or upgraded offline archival fallback
         if img is None:
-            img = _procedural_scene(palette, shot["index"], shot["camera_perspective"], target_w, target_h)
+            if strict_visuals:
+                raise RuntimeError(
+                    f"No remote artwork available for shot {shot['index']} (STRICT_VISUALS=true)."
+                )
+            img = _procedural_archival_scene(
+                palette, shot["index"], shot.get("camera_perspective", "extreme_close_up"), target_w, target_h
+            )
+            bg_source = "procedural_archival"
 
         out_name = f"scene_{idx}.jpg"
         img.save(media_dir / out_name, format="JPEG", quality=92)
-        scenes.append(
-            {
-                "index": shot["index"],
-                "kind": "image",
-                "src": f"media/{out_name}",
-                "start_sec": shot["start_sec"],
-                "end_sec": shot["end_sec"],
-                "duration_sec": shot["duration_sec"],
-                "camera_motion": shot.get("camera_motion", "zoom_in"),
-            }
-        )
+        bump(bg_source)
 
-    source = f"cloudflare_flux:{flux_ok}/{len(shots)}" if flux_ok else "procedural_fallback"
-    print(f"[renderer] Prepared {len(scenes)} artwork scene(s) ({source}).")
+        scene_entry: dict[str, Any] = {
+            "index": shot["index"],
+            "kind": "image",
+            "src": f"media/{out_name}",
+            "start_sec": shot["start_sec"],
+            "end_sec": shot["end_sec"],
+            "duration_sec": shot["duration_sec"],
+            "camera_motion": shot.get("camera_motion", "zoom_in"),
+            "assetSource": bg_source,
+        }
+
+        if use_collage:
+            cutout_shape = CUTOUT_SHAPES[idx % len(CUTOUT_SHAPES)]
+            scene_frame_style = frame_style if frame_style in FRAME_STYLES else FRAME_STYLES[idx % len(FRAME_STYLES)]
+            iw, ih = _insert_dimensions(vw, vh, cutout_shape)
+            if insert_raw is not None:
+                insert_img = _prepare_collage_insert_image(insert_raw, iw, ih, palette, idx, secondary_crop=False)
+                combined_source = f"{bg_source}+{insert_source}"
+            else:
+                insert_img = _prepare_collage_insert_image(img, iw, ih, palette, idx, secondary_crop=True)
+                combined_source = f"{bg_source}+detail_plate"
+            insert_name = f"insert_{idx}.jpg"
+            insert_img.save(media_dir / insert_name, format="JPEG", quality=90)
+            scene_entry["foregroundSrc"] = f"media/{insert_name}"
+            scene_entry["cutoutShape"] = cutout_shape
+            scene_entry["frameStyle"] = scene_frame_style
+            scene_entry["parallaxFactor"] = round(1.36 + (idx % 3) * 0.09, 2)
+            scene_entry["accentLabel"] = f"PLATE {ROMAN_NUMERALS[idx % len(ROMAN_NUMERALS)]}"
+            scene_entry["assetSource"] = combined_source
+
+        scenes.append(scene_entry)
+
+    source = ",".join(f"{k}:{v}" for k, v in sorted(source_counts.items())) or "procedural_archival"
+    print(f"[renderer] Prepared {len(scenes)} {asset_mode} scene(s) ({source}).")
     return scenes, source
 
 
@@ -549,6 +1051,14 @@ def run(
     ken_burns_zoom = max(1.06, min(1.26, _cfg_num(rcfg, "ken_burns_zoom", 1.13)))
     particle_count = max(0, min(40, int(round(_cfg_num(rcfg, "particle_count", 18)))))
     micro_hook_dur = max(0.8, min(3.0, _cfg_num(rcfg, "hook_micro_duration_sec", float(hook_plan.get("micro_hook_duration_sec") or 1.8))))
+    asset_mode = _choose_asset_mode(creative_plan, rcfg)
+    frame_style = str(rcfg.get("frame_style") or creative_plan.get("frame_style") or "ornate_gold").strip()
+    if frame_style not in {*FRAME_STYLES, "none"}:
+        frame_style = "ornate_gold"
+    paper_texture_opacity = max(0.0, min(0.45, _cfg_num(rcfg, "paper_texture_opacity", 0.20)))
+    unsplash_key = os.getenv("UNSPLASH_ACCESS_KEY", "").strip()
+    pexels_key = os.getenv("PEXELS_API_KEY", "").strip()
+    palette = dict(creative_plan.get("color_palette") or {})
 
     # 1. Master audio (reuse pre-mastered WAV if main.py already ran it before lyric_sync)
     if mastered_audio_path and mastered_audio_path.exists():
@@ -584,23 +1094,34 @@ def run(
     reused = False
     scenes: list[dict[str, Any]] = []
     visual_source = ""
+    paper_texture_src = ""
 
     if reuse_existing_media and media_meta_path.exists():
         meta = load_json(media_meta_path, default={}) or {}
         cached_scenes = meta.get("scenes") or []
         audio_m4a = media_dir / "audio_mastered.m4a"
+        cached_paper = str(meta.get("paper_texture_src") or "")
+        paper_ok = (not cached_paper) or (remotion_dir / "public" / cached_paper).exists()
+        inserts_ok = all(
+            (not sc.get("foregroundSrc")) or (remotion_dir / "public" / str(sc["foregroundSrc"])).exists()
+            for sc in cached_scenes
+        )
         files_ok = (
             meta.get("aspect_mode") == aspect_mode
+            and meta.get("asset_mode", DEFAULT_ASSET_MODE) == asset_mode
             and len(cached_scenes) == len(shots)
             and audio_m4a.exists()
+            and paper_ok
+            and inserts_ok
             and all((remotion_dir / "public" / str(sc.get("src") or "")).exists() for sc in cached_scenes)
             and abs(float(meta.get("total_dur") or 0.0) - total_dur) < 0.05
         )
         if files_ok:
             scenes = cached_scenes
+            paper_texture_src = cached_paper
             visual_source = f"{meta.get('visual_source', 'cached')}:reused"
             reused = True
-            print(f"[renderer] Reusing staged media assets ({visual_source}, aspect={aspect_mode}).")
+            print(f"[renderer] Reusing staged media assets ({visual_source}, aspect={aspect_mode}, mode={asset_mode}).")
 
     if not reused:
         if media_dir.exists():
@@ -610,27 +1131,52 @@ def run(
         audio_m4a = media_dir / "audio_mastered.m4a"
         _encode_audio_for_remotion(mastered_wav, total_dur, audio_m4a)
 
-        # Drop-in video clips take priority over generated artwork
+        if asset_mode == "collage_editorial":
+            tex_file = media_dir / "paper_texture.jpg"
+            _generate_paper_parchment_texture(palette, vw, vh, tex_file)
+            paper_texture_src = "media/paper_texture.jpg"
+
+        # Drop-in video clips take priority over generated/fetched background artwork
         scenes = _prepare_dropin_video_clips(
             clips_dir,
             shots,
-            creative_plan.get("color_palette") or {},
+            palette,
             vw,
             vh,
             fps,
             media_dir,
             cross_dissolve_sec=cross_dissolve_sec,
+            asset_mode=asset_mode,
+            creative_plan=creative_plan,
+            frame_style=frame_style,
+            unsplash_key=unsplash_key,
+            pexels_key=pexels_key,
         )
         if scenes:
             visual_source = f"dropin_clips:{len(scenes)}"
         else:
             scenes, visual_source = _prepare_artwork_scenes(
-                shots, creative_plan, cf_account_id, cf_api_token, vw, vh, fw, fh, media_dir
+                shots,
+                creative_plan,
+                cf_account_id,
+                cf_api_token,
+                vw,
+                vh,
+                fw,
+                fh,
+                media_dir,
+                asset_mode=asset_mode,
+                unsplash_key=unsplash_key,
+                pexels_key=pexels_key,
+                frame_style=frame_style,
             )
         save_json(
             media_meta_path,
             {
                 "aspect_mode": aspect_mode,
+                "asset_mode": asset_mode,
+                "frame_style": frame_style,
+                "paper_texture_src": paper_texture_src,
                 "total_dur": round(total_dur, 3),
                 "visual_source": visual_source,
                 "scenes": scenes,
@@ -652,6 +1198,12 @@ def run(
             for s in shots
         ]
 
+    font_pairing = dict(creative_plan.get("font_pairing") or {})
+    font_pairing.setdefault("display_font", "Cormorant Garamond")
+    font_pairing.setdefault("display_condensed_font", "Bodoni Moda")
+    font_pairing.setdefault("script_font", "Pinyon Script")
+    font_pairing.setdefault("body_font", "Plus Jakarta Sans")
+
     remotion_props = {
         "fps": fps,
         "hookDurationSec": round(hook_duration, 3),
@@ -666,8 +1218,8 @@ def run(
         "brandingMode": str(creative_plan.get("branding_mode") or "minimal_watermark"),
         "microHookText": str(hook_plan.get("micro_hook_text") or ""),
         "microHookDurationSec": round(micro_hook_dur, 3),
-        "palette": dict(creative_plan.get("color_palette") or {}),
-        "fontPairing": dict(creative_plan.get("font_pairing") or {}),
+        "palette": palette,
+        "fontPairing": font_pairing,
         "grainStrength": round(grain_strength, 3),
         "vignetteStrength": round(vignette_strength, 3),
         "glowIntensity": round(glow_intensity, 3),
@@ -678,6 +1230,11 @@ def run(
         "activeWordScale": round(active_word_scale, 3),
         "kenBurnsZoom": round(ken_burns_zoom, 3),
         "particleCount": particle_count,
+        "assetMode": asset_mode,
+        "paperTextureSrc": paper_texture_src,
+        "paperTextureOpacity": round(paper_texture_opacity, 3),
+        "frameStyle": frame_style,
+        "enableCollageFrames": bool(asset_mode == "collage_editorial"),
         "beats": beats,
         "scenes": scenes,
         "phrases": phrases,
@@ -719,5 +1276,8 @@ def run(
         "beat_source": beat_source,
         "beat_count": len(beats),
         "visual_source": visual_source,
+        "asset_mode": asset_mode,
+        "frame_style": frame_style,
+        "paper_texture_src": paper_texture_src,
         "props_path": str(props_out_path),
     }

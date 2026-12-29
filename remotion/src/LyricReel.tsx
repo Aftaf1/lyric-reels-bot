@@ -30,19 +30,59 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function buildGoogleFontsUrl(displayFont: string, bodyFont: string, nativeFont?: string): string {
+function buildGoogleFontsUrl(
+  displayFont: string,
+  bodyFont: string,
+  nativeFont?: string,
+  scriptFont?: string,
+  displayCondensedFont?: string,
+): string {
   const families = new Set<string>();
   const add = (name: string | undefined, spec: string) => {
     const clean = (name || "").trim();
     if (!clean) return;
     families.add(`family=${encodeURIComponent(clean).replace(/%20/g, "+")}${spec}`);
   };
-  add(displayFont, ":ital,wght@0,400;0,600;0,700;1,400;1,600");
-  add("Playfair Display", ":ital,wght@0,600;1,400;1,600");
-  add("Italianno", ":wght@400");
+  add(displayFont, ":ital,wght@0,400;0,600;0,700;1,400");
+  if (displayCondensedFont && displayCondensedFont.trim().toLowerCase() !== displayFont.trim().toLowerCase()) {
+    add(displayCondensedFont, ":ital,wght@0,600;0,700;1,400");
+  }
+  if (scriptFont) {
+    add(scriptFont, ":wght@400");
+  }
   add(bodyFont, ":wght@400;500;600");
   if (nativeFont) add(nativeFont, ":wght@400;600;700");
   return `https://fonts.googleapis.com/css2?${Array.from(families).join("&")}&display=swap`;
+}
+
+function hasNonLatinScript(text: string): boolean {
+  return /[\u0600-\u06FF\u0900-\u0DFF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF]/.test(text || "");
+}
+
+function pickScriptAccentIndices(words: { word: string }[], phraseIdx: number): Set<number> {
+  const accents = new Set<number>();
+  if (words.length === 0) return accents;
+  if (words.length === 1) {
+    accents.add(0);
+    return accents;
+  }
+  const scored = words.map((w, idx) => {
+    const clean = (w.word || "").replace(/[^a-zA-Z]/g, "");
+    const len = clean.length;
+    const isContent = len >= 4;
+    const positionBias = idx === words.length - 1 ? 1.4 : idx > 0 ? 1.0 : 0.4;
+    return { idx, score: (isContent ? len : len * 0.4) * positionBias };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  accents.add(scored[0].idx);
+  // Pair a second flowing script word only on longer phrases so contrast stays sharp
+  if (words.length >= 5) {
+    const second = scored.find((s) => Math.abs(s.idx - scored[0].idx) >= 2 && s.score >= 3.2);
+    if (second) accents.add(second.idx);
+  }
+  // Alternate slight editorial variety if all words are short
+  if (accents.size === 0) accents.add(phraseIdx % words.length);
+  return accents;
 }
 
 function nearestBeatPulse(t: number, beats: number[]): number {
@@ -71,9 +111,9 @@ const ParticleField: React.FC<{ accent: string; frame: number; fps: number; coun
       const x = ((Math.sin(seed) * 0.5 + 0.5) * 92 + 4);
       const baseY = ((Math.cos(seed * 1.7) * 0.5 + 0.5) * 100);
       const speed = 2.2 + (i % 5) * 0.7;
-      const size = 2.5 + (i % 4) * 1.8;
+      const size = 2.2 + (i % 4) * 1.5;
       const sway = 8 + (i % 3) * 6;
-      const opacity = 0.14 + (i % 4) * 0.06;
+      const opacity = 0.11 + (i % 4) * 0.05;
       return { x, baseY, speed, size, sway, opacity, phase: i * 1.13 };
     });
   }, [count]);
@@ -83,7 +123,7 @@ const ParticleField: React.FC<{ accent: string; frame: number; fps: number; coun
       {particles.map((p, idx) => {
         const y = ((p.baseY - t * p.speed) % 108 + 108) % 108 - 4;
         const x = p.x + Math.sin(t * 0.8 + p.phase) * (p.sway * 0.12);
-        const pulse = 0.75 + 0.25 * Math.sin(t * 1.8 + p.phase);
+        const pulse = 0.72 + 0.28 * Math.sin(t * 1.8 + p.phase);
         return (
           <div
             key={idx}
@@ -96,12 +136,309 @@ const ParticleField: React.FC<{ accent: string; frame: number; fps: number; coun
               borderRadius: "50%",
               background: accent,
               opacity: p.opacity * pulse,
-              boxShadow: `0 0 ${p.size * 4}px ${hexToRgba(accent, 0.55)}`,
-              filter: "blur(0.4px)",
+              boxShadow: `0 0 ${p.size * 4}px ${hexToRgba(accent, 0.5)}`,
+              filter: "blur(0.45px)",
             }}
           />
         );
       })}
+    </AbsoluteFill>
+  );
+};
+
+const CollageInsertPlane: React.FC<{
+  scene: SceneAsset;
+  localNorm: number;
+  beatPulse: number;
+  accent: string;
+  textColor: string;
+  bodyFontFamily: string;
+  stageW: number;
+  stageH: number;
+}> = ({ scene, localNorm, beatPulse, accent, textColor, bodyFontFamily, stageW, stageH }) => {
+  if (!scene.foregroundSrc) return null;
+
+  const isLandscape = stageW > stageH;
+  const shape = scene.cutoutShape || "editorial_rect";
+  const pf = Math.max(1.18, Math.min(1.75, scene.parallaxFactor || 1.42));
+  const idx = scene.index || 1;
+  const dirSign = idx % 2 === 0 ? 1 : -1;
+
+  // Differential parallax opposite/diagonal to background plane for tangible depth
+  const pScale = interpolate(localNorm, [0, 1], [1.0, 1.0 + 0.08 * pf]) + beatPulse * 0.012;
+  const pTx = interpolate(localNorm, [0, 1], [-18 * dirSign * pf, 18 * dirSign * pf]);
+  const pTy = interpolate(localNorm, [0, 1], [14 * pf, -16 * pf]);
+  const baseTilt = shape === "polaroid" ? dirSign * 3.2 : shape === "torn_paper" ? dirSign * -2.2 : dirSign * 1.1;
+  const tilt = baseTilt + interpolate(localNorm, [0, 1], [-0.7 * dirSign, 0.7 * dirSign]);
+
+  const cardW = Math.round(
+    stageW * (isLandscape ? (shape === "oval_frame" ? 0.27 : 0.28) : shape === "oval_frame" ? 0.54 : 0.62),
+  );
+  const cardH = Math.round(
+    shape === "arch"
+      ? cardW * 1.32
+      : shape === "polaroid"
+        ? cardW * 1.14
+        : shape === "oval_frame"
+          ? cardW * 1.24
+          : cardW * 1.22,
+  );
+
+  // Harmonious upper-mid editorial placement (subtle L/C/R offset across scenes)
+  const horizOffset = isLandscape ? dirSign * Math.round(stageW * 0.22) : dirSign * Math.round(stageW * (idx % 3 === 0 ? 0 : 0.065));
+  const vertOffset = isLandscape ? 0 : -Math.round(stageH * 0.065);
+
+  const isArch = shape === "arch";
+  const isOval = shape === "oval_frame";
+  const isTorn = shape === "torn_paper";
+  const isPolaroid = shape === "polaroid";
+
+  const borderRadius = isArch
+    ? `${Math.round(cardW * 0.5)}px ${Math.round(cardW * 0.5)}px 10px 10px`
+    : isOval
+      ? "50%"
+      : isPolaroid
+        ? "4px"
+        : "6px";
+
+  const tornPolygon =
+    "polygon(1% 3%, 8% 1%, 17% 2.5%, 29% 0.8%, 42% 2%, 55% 0.6%, 68% 2.3%, 81% 1%, 94% 2.6%, 99% 1.2%, " +
+    "98.5% 15%, 99.6% 31%, 98.2% 48%, 99.5% 66%, 98.4% 84%, 99.2% 97%, " +
+    "88% 99%, 73% 97.4%, 59% 99.2%, 44% 97.6%, 29% 99%, 14% 97.5%, 2% 98.8%, " +
+    "1.4% 82%, 0.4% 64%, 1.6% 45%, 0.5% 27%)";
+
+  const matPadding = isPolaroid ? "16px 16px 52px 16px" : isTorn ? "10px" : isOval ? "12px" : "10px";
+  const matBg = isPolaroid || isTorn ? "rgba(241, 234, 219, 0.90)" : "rgba(18, 15, 20, 0.46)";
+  const borderCol = hexToRgba(accent, isPolaroid || isTorn ? 0.35 : 0.62);
+
+  return (
+    <AbsoluteFill
+      style={{
+        justifyContent: "center",
+        alignItems: "center",
+        pointerEvents: "none",
+      }}
+    >
+      <div
+        style={{
+          position: "relative",
+          width: cardW,
+          height: cardH,
+          transform: `translate3d(${(horizOffset + pTx).toFixed(1)}px, ${(vertOffset + pTy).toFixed(1)}px, 0) scale(${pScale.toFixed(4)}) rotate(${tilt.toFixed(2)}deg)`,
+          transformOrigin: "center center",
+          opacity: 0.88,
+        }}
+      >
+        {/* Offset backing plate for physical collage depth */}
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            transform: `translate3d(${dirSign * 14}px, 16px, 0)`,
+            borderRadius,
+            clipPath: isTorn ? tornPolygon : undefined,
+            border: `1px solid ${hexToRgba(accent, 0.32)}`,
+            background: "rgba(0, 0, 0, 0.34)",
+            filter: "blur(1.5px)",
+          }}
+        />
+
+        {/* Framed archival cutout plate */}
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            height: "100%",
+            padding: matPadding,
+            boxSizing: "border-box",
+            borderRadius,
+            clipPath: isTorn ? tornPolygon : undefined,
+            background: matBg,
+            border: isTorn ? "none" : `1.5px solid ${borderCol}`,
+            boxShadow: `0 26px 68px rgba(0, 0, 0, 0.58), inset 0 0 0 1px ${hexToRgba(textColor, 0.14)}`,
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              width: "100%",
+              height: "100%",
+              overflow: "hidden",
+              borderRadius: isArch
+                ? `${Math.round(cardW * 0.48)}px ${Math.round(cardW * 0.48)}px 4px 4px`
+                : isOval
+                  ? "50%"
+                  : "2px",
+              position: "relative",
+            }}
+          >
+            <Img
+              src={staticFile(scene.foregroundSrc)}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                filter: "contrast(1.12) brightness(0.82) saturate(0.86)",
+              }}
+            />
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(0,0,0,0.44) 100%)`,
+              }}
+            />
+          </div>
+
+          {scene.accentLabel && !isOval ? (
+            <div
+              style={{
+                position: "absolute",
+                bottom: isPolaroid ? 14 : 18,
+                left: 0,
+                right: 0,
+                textAlign: "center",
+                fontFamily: bodyFontFamily,
+                fontSize: isLandscape ? 12 : 14,
+                letterSpacing: "0.28em",
+                color: isPolaroid || isTorn ? "rgba(38, 30, 24, 0.72)" : hexToRgba(accent, 0.78),
+                textTransform: "uppercase",
+              }}
+            >
+              {scene.accentLabel}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const EditorialFrameOverlay: React.FC<{
+  frameStyle: string;
+  accent: string;
+  textColor: string;
+  stageW: number;
+  stageH: number;
+  opacity: number;
+}> = ({ frameStyle, accent, textColor, stageW, stageH, opacity }) => {
+  if (frameStyle === "none" || opacity <= 0.01) return null;
+
+  const isLandscape = stageW > stageH;
+  const insetX = isLandscape ? 40 : 34;
+  const insetY = isLandscape ? 32 : 44;
+  const lineCol = hexToRgba(accent, 0.48);
+  const hairlineCol = hexToRgba(textColor, 0.22);
+
+  if (frameStyle === "film_border") {
+    const holeCount = isLandscape ? 7 : 11;
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none", opacity }}>
+        <div
+          style={{
+            position: "absolute",
+            left: insetX,
+            right: insetX,
+            top: insetY,
+            bottom: insetY,
+            border: `1.5px solid ${hexToRgba(textColor, 0.24)}`,
+            boxShadow: `inset 0 0 0 10px rgba(0, 0, 0, 0.20)`,
+          }}
+        />
+        {Array.from({ length: holeCount }, (_, i) => {
+          const topPct = 8 + (i * 84) / Math.max(1, holeCount - 1);
+          return (
+            <React.Fragment key={i}>
+              <div
+                style={{
+                  position: "absolute",
+                  left: 12,
+                  top: `${topPct}%`,
+                  width: 10,
+                  height: 18,
+                  borderRadius: 2,
+                  border: `1px solid ${hexToRgba(accent, 0.30)}`,
+                }}
+              />
+              <div
+                style={{
+                  position: "absolute",
+                  right: 12,
+                  top: `${topPct}%`,
+                  width: 10,
+                  height: 18,
+                  borderRadius: 2,
+                  border: `1px solid ${hexToRgba(accent, 0.30)}`,
+                }}
+              />
+            </React.Fragment>
+          );
+        })}
+      </AbsoluteFill>
+    );
+  }
+
+  const cornerSize = isLandscape ? 58 : 74;
+  const isOrnate = frameStyle === "ornate_gold";
+  const isDouble = frameStyle === "double_museum" || isOrnate;
+
+  const renderCorner = (corner: "tl" | "tr" | "bl" | "br") => {
+    const rot = corner === "tl" ? 0 : corner === "tr" ? 90 : corner === "br" ? 180 : 270;
+    const pos: React.CSSProperties = {
+      position: "absolute",
+      top: corner.startsWith("t") ? insetY - 6 : undefined,
+      bottom: corner.startsWith("b") ? insetY - 6 : undefined,
+      left: corner.endsWith("l") ? insetX - 6 : undefined,
+      right: corner.endsWith("r") ? insetX - 6 : undefined,
+      transform: `rotate(${rot}deg)`,
+    };
+    return (
+      <svg key={corner} width={cornerSize} height={cornerSize} viewBox="0 0 80 80" style={pos}>
+        {isOrnate ? (
+          <g fill="none" stroke={hexToRgba(accent, 0.72)} strokeWidth="1.6" strokeLinecap="round">
+            <path d="M 4 72 L 4 14 Q 4 4 14 4 L 72 4" />
+            <path d="M 12 52 L 12 20 Q 12 12 20 12 L 52 12" strokeWidth="1.1" opacity="0.78" />
+            <path d="M 4 30 Q 22 30 22 12 Q 22 4 30 4" strokeWidth="1.1" />
+            <circle cx="14" cy="14" r="3" fill={hexToRgba(accent, 0.72)} />
+            <path d="M 28 28 L 33 23 L 38 28 L 33 33 Z" strokeWidth="1.0" opacity="0.72" />
+          </g>
+        ) : (
+          <g fill="none" stroke={hexToRgba(accent, 0.62)} strokeWidth="1.4">
+            <path d="M 2 28 L 2 2 L 28 2" />
+            <circle cx="8" cy="8" r="1.8" fill={hexToRgba(accent, 0.62)} />
+          </g>
+        )}
+      </svg>
+    );
+  };
+
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none", opacity }}>
+      {/* Outer hairline border */}
+      <div
+        style={{
+          position: "absolute",
+          left: insetX,
+          right: insetX,
+          top: insetY,
+          bottom: insetY,
+          border: `1px solid ${lineCol}`,
+        }}
+      />
+      {/* Inner museum mat hairline */}
+      {isDouble ? (
+        <div
+          style={{
+            position: "absolute",
+            left: insetX + 10,
+            right: insetX + 10,
+            top: insetY + 10,
+            bottom: insetY + 10,
+            border: `1px solid ${hairlineCol}`,
+          }}
+        />
+      ) : null}
+      {(["tl", "tr", "bl", "br"] as const).map(renderCorner)}
     </AbsoluteFill>
   );
 };
@@ -113,11 +450,15 @@ const SceneLayer: React.FC<{
   crossDissolveSec: number;
   paletteBg: string;
   accent: string;
+  textColor: string;
+  bodyFontFamily: string;
+  stageW: number;
+  stageH: number;
+  enableCollageFrames: boolean;
   isFirst: boolean;
   isLast: boolean;
   beatPulse: number;
   kenBurnsZoom: number;
-  particleCount: number;
 }> = ({
   scene,
   frame,
@@ -125,11 +466,15 @@ const SceneLayer: React.FC<{
   crossDissolveSec,
   paletteBg,
   accent,
+  textColor,
+  bodyFontFamily,
+  stageW,
+  stageH,
+  enableCollageFrames,
   isFirst,
   isLast,
   beatPulse,
   kenBurnsZoom,
-  particleCount,
 }) => {
   const t = frame / fps;
   const fade = Math.max(0.35, crossDissolveSec);
@@ -185,78 +530,45 @@ const SceneLayer: React.FC<{
   rotY = interpolate(localNorm, [0, 1], [motion === "pan_left" ? 1.2 : -1.0, motion === "pan_left" ? -1.2 : 1.0]);
   scale += beatPulse * 0.018;
 
+  const hasInsert = Boolean(enableCollageFrames && scene.foregroundSrc);
+
   return (
     <AbsoluteFill style={{ opacity, backgroundColor: paletteBg, overflow: "hidden" }}>
-      {/* Plane 1: Multi-plane anime/romance illustration collage background layer with rich textured depth */}
+      {/* Plane 1: Background fine-art / archival / clip plane */}
       <AbsoluteFill
         style={{
-          transform: `scale(${(scale * 1.22).toFixed(4)})`,
-          filter: "blur(12px) brightness(0.65) saturate(1.45)",
+          transform: `perspective(1400px) scale(${scale.toFixed(4)}) translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`,
           transformOrigin: "center center",
+          filter: hasInsert ? "contrast(1.06) brightness(0.78) saturate(0.84)" : undefined,
         }}
       >
-        {scene.src ? (
-          <Img src={staticFile(scene.src)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        {scene.kind === "video" && scene.src ? (
+          <OffthreadVideo
+            src={staticFile(scene.src)}
+            muted
+            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+          />
+        ) : scene.src ? (
+          <Img
+            src={staticFile(scene.src)}
+            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+          />
         ) : null}
       </AbsoluteFill>
 
-      {/* Plane 2: Layered anime character cutout mask and pop-art framing */}
-      <AbsoluteFill
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          padding: "6% 6% 12% 6%",
-          pointerEvents: "none",
-        }}
-      >
-        <div
-          style={{
-            position: "relative",
-            width: "92%",
-            height: "82%",
-            borderRadius: 36,
-            overflow: "hidden",
-            border: `3px solid ${hexToRgba(accent, 0.75)}`,
-            boxShadow: `0 36px 90px rgba(0,0,0,0.85), 0 0 60px ${hexToRgba(accent, 0.35)}`,
-            transform: `perspective(1400px) scale(${scale.toFixed(4)}) translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`,
-            transformOrigin: "center center",
-          }}
-        >
-          {scene.src ? (
-            <Img
-              src={staticFile(scene.src)}
-              style={{ width: "100%", height: "100%", objectFit: "cover", filter: "contrast(1.15) saturate(1.3)" }}
-            />
-          ) : null}
-
-          {/* Floating anime character cutout silhouette overlay for multi-plane depth */}
-          <div
-            style={{
-              position: "absolute",
-              bottom: -20,
-              right: -10,
-              width: "65%",
-              height: "85%",
-              background: `radial-gradient(circle at 70% 30%, ${hexToRgba(accent, 0.45)} 0%, rgba(0,0,0,0.75) 80%)`,
-              clipPath: "polygon(20% 0%, 100% 10%, 90% 100%, 0% 90%)",
-              mixBlendMode: "screen",
-              opacity: 0.85,
-            }}
-          />
-
-          <AbsoluteFill
-            style={{
-              background: `radial-gradient(circle at center, rgba(0,0,0,0.05) 20%, rgba(0,0,0,0.65) 90%), linear-gradient(135deg, ${hexToRgba(accent, 0.25)} 0%, rgba(0,0,0,0.5) 100%)`,
-              mixBlendMode: "overlay",
-              pointerEvents: "none",
-            }}
-          />
-          <div style={{ position: "absolute", top: 24, left: 28, color: hexToRgba(accent, 0.92), fontSize: 16, fontFamily: "monospace", letterSpacing: "0.25em", fontWeight: 700 }}>[ ANIME COLLAGE // 0{scene.index || 1} ]</div>
-          <div style={{ position: "absolute", bottom: 24, right: 28, color: "rgba(255,255,255,0.8)", fontSize: 13, fontFamily: "monospace", letterSpacing: "0.3em" }}>@LYRISONGS · VIP</div>
-        </div>
-      </AbsoluteFill>
-      {scene.kind === "image" ? <ParticleField accent={accent} frame={frame} fps={fps} count={particleCount} /> : null}
+      {/* Plane 2: Midground archival cutout / framed plate with differential parallax */}
+      {hasInsert ? (
+        <CollageInsertPlane
+          scene={scene}
+          localNorm={localNorm}
+          beatPulse={beatPulse}
+          accent={accent}
+          textColor={textColor}
+          bodyFontFamily={bodyFontFamily}
+          stageW={stageW}
+          stageH={stageH}
+        />
+      ) : null}
     </AbsoluteFill>
   );
 };
@@ -266,6 +578,8 @@ const PhraseTypography: React.FC<{
   frame: number;
   fps: number;
   displayFontFamily: string;
+  scriptFontFamily: string;
+  hasNativeOverride: boolean;
   textColor: string;
   accentColor: string;
   fontSize: number;
@@ -278,6 +592,8 @@ const PhraseTypography: React.FC<{
   frame,
   fps,
   displayFontFamily,
+  scriptFontFamily,
+  hasNativeOverride,
   textColor,
   accentColor,
   fontSize,
@@ -318,7 +634,7 @@ const PhraseTypography: React.FC<{
     easing: Easing.in(Easing.cubic),
   });
   const containerOpacity = Math.min(enterOpacity, exitOpacity);
-  const driftY = interpolate(enterSpring, [0, 1], [28, 0]) - interpolate(exitOpacity, [0, 1], [14, 0]);
+  const driftY = interpolate(enterSpring, [0, 1], [30, 0]) - interpolate(exitOpacity, [0, 1], [16, 0]);
   const containerScale = 1 + beatPulse * 0.015;
 
   const words = phrase.words && phrase.words.length > 0
@@ -328,13 +644,23 @@ const PhraseTypography: React.FC<{
         return { word: w, start: phrase.start_sec + i * dur, end: phrase.start_sec + (i + 1) * dur };
       });
 
+  const nonLatin = hasNativeOverride || hasNonLatinScript(phrase.text);
+  const scriptIndices = pickScriptAccentIndices(words, phrase.index || activeIndex);
+
+  // Subtle editorial offset inside safe frame so lyrics sit dynamically within artwork instead of flat centered subtitles
+  const alignCycle = activeIndex % 3;
+  const alignJustify = alignCycle === 0 ? "center" : alignCycle === 1 ? "flex-start" : "flex-end";
+  const textAlign = alignCycle === 0 ? "center" : alignCycle === 1 ? "left" : "right";
+  const padTop = alignCycle === 1 ? "10%" : alignCycle === 2 ? "0%" : "6%";
+
   return (
     <AbsoluteFill
       style={{
         justifyContent: "center",
         alignItems: "center",
-        paddingLeft: "8%",
-        paddingRight: "8%",
+        paddingLeft: "10%",
+        paddingRight: "10%",
+        paddingTop: padTop,
         pointerEvents: "none",
       }}
     >
@@ -344,15 +670,12 @@ const PhraseTypography: React.FC<{
           transform: `translate3d(0, ${driftY.toFixed(1)}px, 0) scale(${containerScale.toFixed(4)})`,
           display: "flex",
           flexWrap: "wrap",
-          justifyContent: "center",
-          alignItems: "center",
-          columnGap: Math.round(fontSize * Math.max(0.32, wordGapEm || 0.38)),
-          rowGap: Math.round(fontSize * 0.28),
-          maxWidth: "90%",
-          textAlign: "center",
-          padding: `${Math.round(fontSize * 0.5)}px ${Math.round(fontSize * 0.65)}px`,
-          borderRadius: 32,
-          background: "radial-gradient(ellipse at center, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.08) 80%)",
+          justifyContent: alignJustify,
+          alignItems: "baseline",
+          columnGap: Math.round(fontSize * Math.max(0.28, wordGapEm || 0.36)),
+          rowGap: Math.round(fontSize * 0.14),
+          maxWidth: "88%",
+          textAlign,
         }}
       >
         {words.map((w, wi) => {
@@ -360,47 +683,75 @@ const PhraseTypography: React.FC<{
           const wEnd = Math.max(wStart + 0.08, w.end);
           const isActive = t >= wStart - 0.04 && t <= wEnd + 0.1;
           const isPast = t > wEnd + 0.1;
-          const staggerSec = wi * 0.03;
-          const wordFrame = Math.max(0, Math.round((t - (wStart - 0.08 - staggerSec)) * fps));
-          const pop = t >= wStart - 0.08 - staggerSec
-            ? spring({ frame: wordFrame, fps, config: { damping: 16, stiffness: 180, mass: 0.6 } })
+          const wordFrame = Math.max(0, Math.round((t - (wStart - 0.06)) * fps));
+          const pop = t >= wStart - 0.06
+            ? spring({ frame: wordFrame, fps, config: { damping: 14, stiffness: 165, mass: 0.68 } })
             : 0;
-          const wOpacity = isActive ? 1 : isPast ? 0.92 : interpolate(pop, [0, 1], [0.2, 0.5]);
-          const liftScale = Math.max(0.04, Math.min(0.22, (activeWordScale || 1.1) - 1));
-          const wScale = isActive ? 1 + liftScale * Math.min(1, pop) + beatPulse * 0.025 : 1;
-          const wY = isActive ? -6 * Math.min(1, pop) : isPast ? 0 : interpolate(pop, [0, 1], [12, 0]);
-          const color = isActive ? accentColor : textColor;
-          const shadow = isActive
-            ? `0 6px 32px ${hexToRgba(accentColor, 0.72)}, 0 4px 16px rgba(0,0,0,0.9)`
-            : "0 3px 18px rgba(0,0,0,0.75)";
+          const isScriptAccent = scriptIndices.has(wi);
+          const useCalligraphicScript = isScriptAccent && !nonLatin;
 
-          const isScriptAccent = wi % 3 === 1;
-          const isSerifAccent = wi % 3 === 2;
-          const wordFont = isScriptAccent ? `"Italianno", ${displayFontFamily}` : isSerifAccent ? `"Playfair Display", ${displayFontFamily}` : displayFontFamily;
-          const wordSize = isScriptAccent ? Math.round(fontSize * 1.32) : isSerifAccent ? Math.round(fontSize * 1.08) : fontSize;
-          const wordWeight = isScriptAccent ? 400 : isSerifAccent ? 600 : 700;
-          const wordStyle = isScriptAccent ? "italic" : isSerifAccent ? "italic" : "normal";
+          const wOpacity = isActive ? 1 : isPast ? 0.94 : 0.42;
+          const liftScale = Math.max(0.02, Math.min(0.16, (activeWordScale || 1.08) - 1));
+          const wScale = isActive ? 1 + liftScale * Math.min(1, pop) + beatPulse * 0.022 : 1;
+          const wY = isActive ? -4 * Math.min(1, pop) : isPast ? 0 : 7;
+          const wTilt = useCalligraphicScript ? -1.8 : 0;
+
+          const wordFontSize = useCalligraphicScript
+            ? Math.round(fontSize * 1.42)
+            : isScriptAccent
+              ? Math.round(fontSize * 1.12)
+              : fontSize;
+
+          const color = isActive || (isScriptAccent && isPast) ? accentColor : textColor;
+          const shadow = isActive
+            ? `0 4px 28px ${hexToRgba(accentColor, 0.58)}, 0 4px 16px rgba(0,0,0,0.82)`
+            : "0 4px 20px rgba(0,0,0,0.84), 0 1px 4px rgba(0,0,0,0.72)";
+
+          const displayWord = useCalligraphicScript
+            ? w.word.toLowerCase()
+            : !nonLatin && !isScriptAccent
+              ? w.word.toUpperCase()
+              : w.word;
+
+          const underlineWidth = isActive ? Math.min(1, pop * 1.2) : isPast && isScriptAccent ? 1 : 0;
 
           return (
             <span
               key={`${phrase.index}-${wi}-${w.word}`}
               style={{
+                position: "relative",
                 display: "inline-block",
-                fontFamily: wordFont,
-                fontSize: wordSize,
-                fontStyle: wordStyle as any,
-                fontWeight: wordWeight,
-                lineHeight: 1.35,
-                letterSpacing: isScriptAccent ? "0.03em" : "-0.005em",
-                marginRight: Math.round(fontSize * 0.12),
+                fontFamily: useCalligraphicScript ? scriptFontFamily : displayFontFamily,
+                fontSize: wordFontSize,
+                fontWeight: useCalligraphicScript ? 400 : isScriptAccent ? 600 : 700,
+                fontStyle: isScriptAccent && nonLatin ? "italic" : "normal",
+                lineHeight: useCalligraphicScript ? 1.02 : 1.16,
+                letterSpacing: useCalligraphicScript ? "0.01em" : nonLatin ? "0em" : "0.055em",
                 color,
                 opacity: wOpacity,
-                transform: `translate3d(0, ${wY.toFixed(1)}px, 0) scale(${wScale.toFixed(4)})`,
+                transform: `translate3d(0, ${wY.toFixed(1)}px, 0) scale(${wScale.toFixed(4)}) rotate(${wTilt}deg)`,
                 textShadow: shadow,
+                paddingBottom: 2,
                 transition: "none",
               }}
             >
-              {w.word}
+              {displayWord}
+              {underlineWidth > 0.02 && (isActive || isScriptAccent) ? (
+                <span
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: useCalligraphicScript ? 1.5 : 2,
+                    borderRadius: 999,
+                    background: `linear-gradient(90deg, ${hexToRgba(accentColor, 0)}, ${hexToRgba(accentColor, 0.9)}, ${hexToRgba(accentColor, 0)})`,
+                    transform: `scaleX(${underlineWidth.toFixed(3)})`,
+                    transformOrigin: "center",
+                    opacity: isActive ? 0.92 : 0.42,
+                  }}
+                />
+              ) : null}
             </span>
           );
         })}
@@ -515,6 +866,8 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
         props.fontPairing?.display_font || "Cormorant Garamond",
         props.fontPairing?.body_font || "Plus Jakarta Sans",
         props.fontPairing?.native_script_font,
+        props.fontPairing?.script_font || "Pinyon Script",
+        props.fontPairing?.display_condensed_font || "Bodoni Moda",
       );
       link.onload = () => {
         if ("fonts" in document) {
@@ -533,7 +886,14 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       clearTimeout(timer);
       finish();
     };
-  }, [fontHandle, props.fontPairing?.display_font, props.fontPairing?.body_font, props.fontPairing?.native_script_font]);
+  }, [
+    fontHandle,
+    props.fontPairing?.display_font,
+    props.fontPairing?.display_condensed_font,
+    props.fontPairing?.script_font,
+    props.fontPairing?.body_font,
+    props.fontPairing?.native_script_font,
+  ]);
 
   const palette = props.palette || {
     bg: "#0D0B0E",
@@ -543,9 +903,16 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
     accent: "#E3C070",
   };
 
-  const displayName = props.fontPairing?.native_script_font || props.fontPairing?.display_font || "Cormorant Garamond";
+  const hasNativeOverride = Boolean(props.fontPairing?.native_script_font);
+  const displayName =
+    props.fontPairing?.native_script_font ||
+    props.fontPairing?.display_condensed_font ||
+    props.fontPairing?.display_font ||
+    "Cormorant Garamond";
+  const scriptName = props.fontPairing?.script_font || "Pinyon Script";
   const bodyName = props.fontPairing?.body_font || "Plus Jakarta Sans";
-  const displayFontFamily = `"${displayName}", Georgia, "Times New Roman", serif`;
+  const displayFontFamily = `"${displayName}", "${props.fontPairing?.display_font || "Cormorant Garamond"}", Georgia, serif`;
+  const scriptFontFamily = `"${scriptName}", "Great Vibes", "${props.fontPairing?.display_font || "Cormorant Garamond"}", cursive, serif`;
   const bodyFontFamily = `"${bodyName}", system-ui, -apple-system, sans-serif`;
 
   const beatPulse = nearestBeatPulse(t, props.beats || []);
@@ -562,6 +929,9 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const activeWordScale = Math.min(1.25, Math.max(1.01, props.activeWordScale ?? 1.08));
   const kenBurnsZoom = Math.min(1.26, Math.max(1.06, props.kenBurnsZoom ?? 1.13));
   const particleCount = Math.min(40, Math.max(0, Math.round(props.particleCount ?? 18)));
+  const enableCollageFrames = props.enableCollageFrames ?? (props.assetMode !== "dropin_clips" && props.assetMode !== "artwork");
+  const paperTextureOpacity = Math.min(0.45, Math.max(0, props.paperTextureOpacity ?? 0.2));
+  const frameStyle = props.frameStyle || (enableCollageFrames ? "ornate_gold" : "none");
 
   // Smooth cross-dissolve into minimalist outro card (no harsh white flash)
   const outroStart = Math.max(0.5, hookDur - 0.5);
@@ -575,14 +945,14 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.cubic),
   });
-  // Fade out persistent watermark/credit cleanly BEFORE the final outro fade.
+  // Fade out persistent watermark/credit cleanly before the final white fade-out card so it never bleeds through.
   const watermarkOpacity = interpolate(
     t,
     [Math.max(0, outroStart - 0.95), Math.max(0, outroStart - 0.35)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const hidePersistentChrome = t >= outroStart - 0.35 || outroOpacity > 0.001 || watermarkOpacity <= 0.01;
+  const hidePersistentChrome = outroOpacity > 0.02 || watermarkOpacity <= 0.01;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;
@@ -610,13 +980,18 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const isRotated = props.aspectRatioMode === "rotated_16_9";
   const stageW = isRotated ? ROT_W : OUT_W;
   const stageH = isRotated ? ROT_H : isLetterbox ? LETTERBOX_H : OUT_H;
-  const baseFontSize = isRotated ? 72 : isLetterbox ? 50 : 66;
+  const baseFontSize = isRotated ? 72 : isLetterbox ? 50 : 64;
   const lyricFontSize = Math.round(baseFontSize * fontSizeScale);
   const grainSeed = (Math.floor(frame / 2) % 97) + 1;
   const scrimScale = scrimOpacity / 0.36;
 
+  // Pick active scene frameStyle if specified, else reel-level frameStyle
+  const activeScene = (props.scenes || []).find((s) => t >= s.start_sec - 0.1 && t <= s.end_sec + 0.1);
+  const effectiveFrameStyle = enableCollageFrames ? activeScene?.frameStyle || frameStyle : "none";
+
   const renderStageInner = () => (
     <div style={{ position: "relative", width: stageW, height: stageH, overflow: "hidden", backgroundColor: palette.bg }}>
+      {/* Plane 1 + Plane 2: Background media & differential-parallax archival cutout inserts */}
       {(props.scenes || []).map((scene, idx) => (
         <SceneLayer
           key={`${scene.index}-${scene.src}`}
@@ -626,43 +1001,81 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
           crossDissolveSec={crossDissolveSec}
           paletteBg={palette.bg}
           accent={palette.accent}
+          textColor={palette.text}
+          bodyFontFamily={bodyFontFamily}
+          stageW={stageW}
+          stageH={stageH}
+          enableCollageFrames={enableCollageFrames}
           isFirst={idx === 0}
           isLast={idx === props.scenes.length - 1}
           beatPulse={beatPulse}
           kenBurnsZoom={kenBurnsZoom}
-          particleCount={particleCount}
         />
       ))}
 
-      {/* Soft warm radial glow breathing with beat */}
+      {/* Mid-depth atmospheric readability scrim & warm glow BEHIND the lyrics */}
       <AbsoluteFill
         style={{
           pointerEvents: "none",
-          background: `radial-gradient(ellipse 68% 54% at 50% 48%, ${hexToRgba(palette.accent, Math.min(0.5, glowIntensity + beatPulse * 0.08))} 0%, ${hexToRgba(palette.primary, glowIntensity * 0.42)} 46%, rgba(0,0,0,0) 78%)`,
+          background: `linear-gradient(180deg, rgba(0,0,0,${Math.min(0.82, 0.42 * scrimScale).toFixed(2)}) 0%, rgba(0,0,0,${Math.min(0.6, 0.18 * scrimScale).toFixed(2)}) 28%, rgba(0,0,0,${Math.min(0.68, 0.34 * scrimScale).toFixed(2)}) 50%, rgba(0,0,0,${Math.min(0.62, 0.24 * scrimScale).toFixed(2)}) 72%, rgba(0,0,0,${Math.min(0.86, 0.50 * scrimScale).toFixed(2)}) 100%)`,
+        }}
+      />
+      <AbsoluteFill
+        style={{
+          pointerEvents: "none",
+          background: `radial-gradient(ellipse 68% 54% at 50% 48%, ${hexToRgba(palette.accent, Math.min(0.45, glowIntensity + beatPulse * 0.07))} 0%, ${hexToRgba(palette.primary, glowIntensity * 0.36)} 46%, rgba(0,0,0,0) 78%)`,
           mixBlendMode: "screen",
         }}
       />
 
-      {/* Animated subtle warm light leak drifting across scene transitions */}
+      {/* Mid-depth embedded kinetic mixed-font lyrics (beneath foreground texture/grain/frame!) */}
+      <PhraseTypography
+        phrases={props.phrases || []}
+        frame={frame}
+        fps={fps}
+        displayFontFamily={displayFontFamily}
+        scriptFontFamily={scriptFontFamily}
+        hasNativeOverride={hasNativeOverride}
+        textColor={palette.text}
+        accentColor={palette.accent}
+        fontSize={lyricFontSize}
+        beatPulse={beatPulse}
+        delayFirstStartSec={isRotated && props.showRotateIcon ? 0.8 : 0}
+        wordGapEm={wordGapEm}
+        activeWordScale={activeWordScale}
+      />
+
+      {/* Foreground depth plane: floating dust motes drifting across the text plane */}
+      <ParticleField accent={palette.accent} frame={frame} fps={fps} count={particleCount} />
+
+      {/* Foreground soft translucent light-leak veil sweeping gently over collage & typography */}
       {effectiveLeak > 0.005 ? (
         <AbsoluteFill
           style={{
             pointerEvents: "none",
-            background: `radial-gradient(circle 58% at ${leakX.toFixed(1)}% ${leakY.toFixed(1)}%, ${hexToRgba(palette.accent, effectiveLeak)} 0%, ${hexToRgba(palette.primary, effectiveLeak * 0.55)} 34%, rgba(0,0,0,0) 72%)`,
+            background: `radial-gradient(circle 58% at ${leakX.toFixed(1)}% ${leakY.toFixed(1)}%, ${hexToRgba(palette.accent, effectiveLeak * 0.82)} 0%, ${hexToRgba(palette.primary, effectiveLeak * 0.42)} 34%, rgba(0,0,0,0) 72%)`,
             mixBlendMode: "screen",
           }}
         />
       ) : null}
 
-      {/* Dark readability scrim */}
-      <AbsoluteFill
-        style={{
-          pointerEvents: "none",
-          background: `linear-gradient(180deg, rgba(0,0,0,${Math.min(0.82, 0.44 * scrimScale).toFixed(2)}) 0%, rgba(0,0,0,${Math.min(0.6, 0.16 * scrimScale).toFixed(2)}) 28%, rgba(0,0,0,${Math.min(0.68, 0.28 * scrimScale).toFixed(2)}) 52%, rgba(0,0,0,${Math.min(0.62, 0.22 * scrimScale).toFixed(2)}) 74%, rgba(0,0,0,${Math.min(0.86, 0.52 * scrimScale).toFixed(2)}) 100%)`,
-        }}
-      />
+      {/* Foreground tactile parchment/paper texture blending over BOTH artwork and lyrics */}
+      {props.paperTextureSrc && paperTextureOpacity > 0.005 ? (
+        <AbsoluteFill
+          style={{
+            pointerEvents: "none",
+            opacity: paperTextureOpacity,
+            mixBlendMode: "soft-light",
+          }}
+        >
+          <Img
+            src={staticFile(props.paperTextureSrc)}
+            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+          />
+        </AbsoluteFill>
+      ) : null}
 
-      {/* Subtle continuous film grain */}
+      {/* Foreground subtle continuous film grain unifying text with scene */}
       <AbsoluteFill style={{ pointerEvents: "none", opacity: grainOpacity, mixBlendMode: "overlay" }}>
         <svg width="100%" height="100%" style={{ display: "block" }}>
           <filter id={`grain-${grainSeed}`}>
@@ -679,28 +1092,25 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
         </svg>
       </AbsoluteFill>
 
-      {/* Edge vignette */}
+      {/* Foreground edge vignette framing embedded typography */}
       <AbsoluteFill
         style={{
           pointerEvents: "none",
-          background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 46%, rgba(0,0,0,${vignetteStrength.toFixed(2)}) 100%)`,
+          background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 44%, rgba(0,0,0,${vignetteStrength.toFixed(2)}) 100%)`,
         }}
       />
 
-      {/* Word-level kinetic lyrics */}
-      <PhraseTypography
-        phrases={props.phrases || []}
-        frame={frame}
-        fps={fps}
-        displayFontFamily={displayFontFamily}
-        textColor={palette.text}
-        accentColor={palette.accent}
-        fontSize={lyricFontSize}
-        beatPulse={beatPulse}
-        delayFirstStartSec={isRotated && props.showRotateIcon ? 0.8 : 0}
-        wordGapEm={wordGapEm}
-        activeWordScale={activeWordScale}
-      />
+      {/* Foreground ornate editorial frame (fades cleanly out before white outro card) */}
+      {!hidePersistentChrome ? (
+        <EditorialFrameOverlay
+          frameStyle={effectiveFrameStyle}
+          accent={palette.accent}
+          textColor={palette.text}
+          stageW={stageW}
+          stageH={stageH}
+          opacity={watermarkOpacity}
+        />
+      ) : null}
     </div>
   );
 
@@ -807,7 +1217,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
             {renderStageInner()}
           </div>
 
-          {!hidePersistentChrome && watermarkOpacity > 0.01 ? (
+          {!hidePersistentChrome ? (
             <div
               style={{
                 position: "absolute",
@@ -820,7 +1230,6 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
                 gap: 10,
                 fontFamily: bodyFontFamily,
                 opacity: watermarkOpacity,
-                pointerEvents: "none",
               }}
             >
               {props.brandingMode === "watermark_plus_credit" ? (
@@ -884,26 +1293,6 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
               }}
             >
               {props.songTitle} · {props.artist}
-            </div>
-          ) : null}
-
-          {!hidePersistentChrome ? (
-            <div
-              style={{
-                position: "absolute",
-                bottom: 64,
-                left: 0,
-                right: 0,
-                textAlign: "center",
-                fontFamily: bodyFontFamily,
-                fontSize: 22,
-                color: hexToRgba(palette.text, 0.75),
-                letterSpacing: "0.08em",
-                textShadow: "0 2px 10px rgba(0,0,0,0.8)",
-                opacity: watermarkOpacity,
-              }}
-            >
-              @{props.brandHandle}
             </div>
           ) : null}
 

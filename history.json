@@ -603,6 +603,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-29T05:00:43.122965+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Jhol",
+      "artist": "Maanu x Annural Khalid",
+      "song_key": "jhol::maanu x annural khalid",
+      "language": "Urdu/Punjabi",
+      "archetype_id": "warm_golden_hour_nostalgia",
+      "original_concept": "An intimate, amber-lit bedroom at 3 AM where dust motes drift through a sliver of moonlight, casting shifting window-pane shadows across vintage bedsheets and a forgotten cassette tape.",
+      "palette_primary": "#F2D06B",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 10.5,
+      "hook_duration_sec": 9.1,
+      "payoff_requires_extension": false,
+      "duration_source": "retention_heuristic",
+      "critic_score": 8.6,
+      "vision_score": 0.9,
+      "style_parity_score": 0.9,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

@@ -1101,7 +1101,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       />
 
       {/* Foreground ornate editorial frame (fades cleanly out before white outro card) */}
-      {!hidePersistentChrome ? (
+      {!hidePersistentChrome && outroOpacity <= 0.005 ? (
         <EditorialFrameOverlay
           frameStyle={effectiveFrameStyle}
           accent={palette.accent}
@@ -1151,7 +1151,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
               </div>
             ) : null}
             {/* Branding inside landscape frame (hidden on white outro card) */}
-            {!hidePersistentChrome ? (
+            {!hidePersistentChrome && outroOpacity <= 0.005 ? (
               <div
                 style={{
                   position: "absolute",
@@ -1164,6 +1164,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
                   fontFamily: bodyFontFamily,
                   fontSize: 24,
                   opacity: watermarkOpacity,
+                  pointerEvents: "none",
                 }}
               >
                 <span style={{ color: hexToRgba(palette.accent, 0.86) }}>
@@ -1217,7 +1218,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
             {renderStageInner()}
           </div>
 
-          {!hidePersistentChrome ? (
+          {!hidePersistentChrome && outroOpacity <= 0.005 ? (
             <div
               style={{
                 position: "absolute",
@@ -1296,7 +1297,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
             </div>
           ) : null}
 
-          {!hidePersistentChrome ? (
+          {!hidePersistentChrome && outroOpacity <= 0.005 ? (
             <div
               style={{
                 position: "absolute",
@@ -1310,6 +1311,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
                 letterSpacing: "0.05em",
                 textShadow: "0 2px 10px rgba(0,0,0,0.6)",
                 opacity: watermarkOpacity,
+                pointerEvents: "none",
               }}
             >
               @{props.brandHandle}
@@ -1318,10 +1320,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
         </AbsoluteFill>
       )}
 
-      {/* Smooth cross-dissolve into sharp minimalist @lyrisongs outro card */}
+      {/* Smooth cross-dissolve into sharp minimalist brand outro card (single centered mark; no bottom watermark) */}
       {outroOpacity > 0.005 ? (
         <AbsoluteFill
           style={{
+            zIndex: 50,
             opacity: outroOpacity,
             background: "linear-gradient(180deg, #F8F6F1 0%, #EFECE4 100%)",
             justifyContent: "center",
@@ -1348,16 +1351,6 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
               backgroundColor: palette.primary || "#151518",
             }}
           />
-          <div
-            style={{
-              fontFamily: bodyFontFamily,
-              fontSize: 28,
-              color: "#5C5F66",
-              letterSpacing: "0.08em",
-            }}
-          >
-            @{props.brandHandle}
-          </div>
         </AbsoluteFill>
       ) : null}
     </AbsoluteFill>

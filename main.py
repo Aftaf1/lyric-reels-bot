@@ -220,7 +220,15 @@ def _write_github_step_summary(
         f"- **Pre-Render Plan Score:** `{plan_score}/10` (threshold `>= {PLAN_MIN_SCORE}`)",
         f"- **Vision Critic Score (Before → Best):** `{first_score}/10` → **`{final_score}/10`** (threshold `>= {VISION_TARGET_SCORE}`)",
         f"- **Style Parity (vs. Drive reference slice):** `{(best_vision.get('style_parity') or {}).get('score', best_vision.get('style_parity_score', 'n/a'))}/10` (threshold `>= {STYLE_PARITY_MIN_SCORE}`, `passed={(best_vision.get('style_parity') or {}).get('passed', False)}`)",
-        f"- **Viral/Retention Parity (vs. trending Reel slice):** `{((best_vision.get('viral_retention_parity') or {}).get('score')) if (best_vision.get('viral_retention_parity') or {}).get('score') is not None else 'n/a'}` (threshold `>= {VIRAL_PARITY_MIN_SCORE}`, `passed={(best_vision.get('viral_retention_parity') or {}).get('passed', False)}`, `checked={(best_vision.get('viral_retention_parity') or {}).get('checked', False)}`)",
+        (
+            f"- **Viral/Retention Parity (vs. trending Reel slice):** `{(best_vision.get('viral_retention_parity') or {}).get('score')}/10` "
+            f"(threshold `>= {VIRAL_PARITY_MIN_SCORE}`, `passed={(best_vision.get('viral_retention_parity') or {}).get('passed', False)}`, `checked=True`)"
+            if (best_vision.get("viral_retention_parity") or {}).get("checked")
+            else (
+                f"- **Viral/Retention Parity (vs. trending Reel slice):** `n/a` "
+                f"(`passed=False`, `checked=False`) — {(best_vision.get('viral_retention_parity') or {}).get('notes') or '.cache/trending_ref/ empty/missing'}"
+            )
+        ),
         f"- **Blind Parity (`indistinguishable_from_reference`):** `{parity_ok}` (must be `True`)",
         f"- **Reference Videos Synthesized:** `{master_playbook.get('source_count', 0)}` (`{master_playbook.get('synthesis_source', 'baseline')}`)",
         "",
@@ -420,6 +428,15 @@ def main() -> int:
             trending_video_path, trending_video_meta = viral_scout.load_cached_trending_reel()
         if trending_video_path:
             print(f"[main] Using cached trending Reel slice for retention parity: {trending_video_path}")
+        else:
+            raw_reason = str(trending_video_meta.get("missing_reason") or ".cache/trending_ref/ is empty/missing.")
+            if run_mode != "daily":
+                raw_reason = (
+                    f"{raw_reason} — viral_scout only runs in `daily` mode; "
+                    "add a <=20s .mp4 to assets/trending_ref/ or run a daily sync with APIFY_TOKEN/SCRAPFLY_KEY."
+                )
+            trending_video_meta["missing_reason"] = raw_reason
+            print(f"[main] WARNING: Trending Reel cache unavailable for Viral/Retention Parity: {raw_reason}")
 
         # 1c. Optional individual reference URL/video analyzer
         analyzer_result = viral_analyzer.run(

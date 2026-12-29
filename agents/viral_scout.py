@@ -694,16 +694,65 @@ def cache_trending_reel_slice(
         return None
 
 
+FALLBACK_TRENDING_CACHE_DIRS: tuple[Path, ...] = (
+    Path("assets/trending_ref"),
+    Path("references/trending"),
+)
+
+
 def load_cached_trending_reel(
     cache_dir: Path = DEFAULT_TRENDING_CACHE_DIR,
+    extra_dirs: Optional[tuple[Path, ...]] = None,
 ) -> tuple[Optional[Path], dict[str, Any]]:
-    """Return cached <=20s trending Reel MP4 path and metadata if available on disk."""
-    clip = cache_dir / TRENDING_SLICE_FILENAME
-    meta_path = cache_dir / TRENDING_META_FILENAME
-    if clip.exists() and clip.is_file() and clip.stat().st_size > 20_000:
-        meta = load_json(meta_path, default={}) or {}
-        return clip, meta if isinstance(meta, dict) else {}
-    return None, {}
+    """Return cached <=20s trending Reel MP4 path and metadata (scanning fallback local dirs automatically)."""
+    search_dirs: list[Path] = [cache_dir]
+    if extra_dirs is not None:
+        search_dirs.extend(extra_dirs)
+    elif cache_dir == DEFAULT_TRENDING_CACHE_DIR:
+        search_dirs.extend(FALLBACK_TRENDING_CACHE_DIRS)
+
+    valid_exts = {".mp4", ".mov", ".webm"}
+    any_dir_existed = False
+    too_small_found: list[str] = []
+
+    for d in search_dirs:
+        if not d.exists() or not d.is_dir():
+            continue
+        any_dir_existed = True
+        exact = d / TRENDING_SLICE_FILENAME
+        meta_path = d / TRENDING_META_FILENAME
+        if exact.exists() and exact.is_file():
+            if exact.stat().st_size > 20_000:
+                meta = load_json(meta_path, default={}) or {}
+                out_meta = dict(meta) if isinstance(meta, dict) else {}
+                out_meta.setdefault("cache_dir", str(d))
+                return exact, out_meta
+            too_small_found.append(f"{exact} ({exact.stat().st_size}B)")
+
+        # Pick newest valid local video slice inside cache/fallback directory
+        candidates = sorted(
+            (p for p in d.iterdir() if p.is_file() and p.suffix.lower() in valid_exts),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for cand in candidates:
+            if cand.stat().st_size > 20_000:
+                meta = load_json(meta_path, default={}) or {}
+                out_meta = dict(meta) if isinstance(meta, dict) else {}
+                out_meta.setdefault("url", f"local_cache:{cand.name}")
+                out_meta.setdefault("source", "local_cache")
+                out_meta.setdefault("cache_dir", str(d))
+                return cand, out_meta
+            too_small_found.append(f"{cand} ({cand.stat().st_size}B)")
+
+    checked_str = ", ".join(str(d) for d in search_dirs)
+    if too_small_found:
+        reason = f"Only invalid/undersized clip(s) found ({', '.join(too_small_found[:3])}) in {checked_str}"
+    elif not any_dir_existed:
+        reason = f"{cache_dir}/ missing (no local trending clip found in {checked_str})"
+    else:
+        reason = f"{cache_dir}/ is empty (no valid .mp4/.mov/.webm found in {checked_str})"
+    return None, {"missing_reason": reason, "searched_dirs": [str(d) for d in search_dirs]}
 
 
 def run(

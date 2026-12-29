@@ -953,7 +953,10 @@ def _evaluate_viral_retention_parity(
         "source": "unavailable",
     }
     if not base["available"] or t_path is None:
-        base["notes"] = "No cached/trimmed trending Reel slice available yet (run daily viral_scout)."
+        base["notes"] = str(
+            t_meta.get("missing_reason")
+            or "No cached/trimmed trending Reel slice available yet (run daily viral_scout or add a <=20s .mp4 to assets/trending_ref/)."
+        )
         return base
     if not gemini_api_key:
         base["notes"] = "GEMINI_API_KEY unset; viral/retention parity comparison skipped."

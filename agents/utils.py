@@ -16,8 +16,13 @@ import requests
 
 DEFAULT_GEMINI_MODELS = [
     "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
     "gemini-3.8-flash",
 ]
+
+# Models confirmed to have hit a daily quota cap during the current process run.
+_DAILY_EXHAUSTED_MODELS: set[str] = set()
 
 SYSTEM_SERIF_FONTS = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
@@ -141,14 +146,34 @@ def make_gemini_client(api_key: str, api_version: Optional[str] = None):
     return genai.Client(api_key=api_key)
 
 
+def _is_daily_quota_error(exc: Exception) -> bool:
+    msg = str(exc or "").lower()
+    if "429" not in msg and "resource_exhausted" not in msg:
+        return False
+    return any(
+        m in msg
+        for m in ("perday", "per day", "daily limit", "requests per day", "limit: 20")
+    )
+
+
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    msg = str(exc or "").lower()
+    return any(
+        m in msg
+        for m in ("503", "unavailable", "high demand", "overloaded", "temporarily", "429", "resource_exhausted", "deadline")
+    )
+
+
 def gemini_generate_json(
     api_key: str,
     contents: Any,
     preferred_model: str = "",
     enable_search: bool = False,
     api_version: Optional[str] = None,
+    model_candidates: Optional[list[str]] = None,
+    max_transient_retries: int = 1,
 ) -> tuple[dict, str]:
-    """Generate a parsed JSON dict from Gemini with ordered model fallback."""
+    """Generate a parsed JSON dict from Gemini with ordered model fallback, daily-429 skipping, and 503 backoff."""
     if not api_key:
         raise ValueError("GEMINI_API_KEY is not set.")
 
@@ -156,23 +181,40 @@ def gemini_generate_json(
 
     client = make_gemini_client(api_key, api_version=api_version)
     last_err: Optional[Exception] = None
+    ordered = (
+        list(dict.fromkeys(m for m in model_candidates if m))
+        if model_candidates
+        else gemini_model_candidates(preferred_model)
+    )
+    active_models = [m for m in ordered if m not in _DAILY_EXHAUSTED_MODELS] or ordered
 
-    for model in gemini_model_candidates(preferred_model):
-        try:
-            config = None
-            if enable_search:
-                config = types.GenerateContentConfig(
-                    tools=[types.Tool(google_search=types.GoogleSearch())],
-                )
-            kwargs: dict[str, Any] = {"model": model, "contents": contents}
-            if config is not None:
-                kwargs["config"] = config
-            resp = client.models.generate_content(**kwargs)
-            text = getattr(resp, "text", "") or ""
-            return extract_json_object(text), model
-        except Exception as exc:  # noqa: BLE001
-            last_err = exc
-            print(f"[gemini] Model '{model}' failed (search={enable_search}): {exc}")
+    for model in active_models:
+        for attempt in range(max_transient_retries + 1):
+            try:
+                config = None
+                if enable_search:
+                    config = types.GenerateContentConfig(
+                        tools=[types.Tool(google_search=types.GoogleSearch())],
+                    )
+                kwargs: dict[str, Any] = {"model": model, "contents": contents}
+                if config is not None:
+                    kwargs["config"] = config
+                resp = client.models.generate_content(**kwargs)
+                text = getattr(resp, "text", "") or ""
+                return extract_json_object(text), model
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+                if _is_daily_quota_error(exc):
+                    _DAILY_EXHAUSTED_MODELS.add(model)
+                    print(f"[gemini] Model '{model}' hit daily 429 quota; skipping for remainder of run and falling back.")
+                    break
+                if _is_transient_gemini_error(exc) and attempt < max_transient_retries:
+                    delay = 1.5 * (attempt + 1)
+                    print(f"[gemini] Model '{model}' transient error ({exc}); retrying in {delay:.1f}s...")
+                    time.sleep(delay)
+                    continue
+                print(f"[gemini] Model '{model}' failed (search={enable_search}): {exc}")
+                break
 
     raise RuntimeError(f"All Gemini models failed: {last_err}")
 

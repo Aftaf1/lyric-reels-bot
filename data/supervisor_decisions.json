@@ -5,7 +5,7 @@
     "max_vision_retries": 2
   },
   "last_bottleneck_category": "vision_editorial_collage_layering",
-  "consecutive_bottleneck_count": 4,
+  "consecutive_bottleneck_count": 5,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -2405,7 +2405,62 @@
         "No parameter adjustments or code patches applied this cycle due to cooldown and API limits.",
         "Will continue monitoring rendering layers and asset integration for future optimization rounds."
       ]
+    },
+    {
+      "timestamp": "2026-12-29T07:03:38.445856+00:00",
+      "run_mode": "manual",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (procedural_archival)",
+        "vision_critic": "below_gate (5.4, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 1.1,
+        "curr_vision_score": 5.4,
+        "vision_delta": 4.3,
+        "avg_recent_vision_score": 2.07,
+        "avg_recent_plan_score": 8.57,
+        "curr_plan_score": 8.7,
+        "trend_direction": "improving",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_editorial_collage_layering",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 5,
+      "runs_since_last_edit": 2,
+      "cooldown_active": true,
+      "reasoning": "Although scores are trending upward from 1.1 to 5.4 following automated self-coder adjustments, the render is currently throttled by `cooldown_active: true` (runs_since_last_edit=2, min_runs_between_edits=3), preventing parameter modifications in this run.",
+      "recommended_human_action": "Improve editorial_collage_layering via assets/clips or review comparison_sheet.jpg.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_cooldown",
+      "validation_note": "cooldown active (2/3 runs since last edit)",
+      "vision_score_at_decision": 5.4,
+      "hard_failures_at_decision": 3,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Run mode is manual with gate status blocking upload due to vision_critic score of 5.4/10 falling below the parity threshold.",
+        "Deterministic bottleneck identifies editorial_collage_layering as the primary weakness lacking multi-plane character art cutouts.",
+        "Consecutive bottleneck count is 5, but cooldown is currently active because only 2 runs have elapsed since the last edit.",
+        "Score trends show positive momentum (improving from 1.1 to 5.4), though style parity has not yet cleared the target gate.",
+        "No parameter adjustments are proposed for this cycle in strict adherence to the cooldown rule requiring at least 3 runs between edits."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-29T06:28:16.417533+00:00"
+  "last_run_utc": "2026-12-29T07:03:38.445856+00:00"
 }

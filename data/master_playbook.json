@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-29T06:21:58.734714+00:00",
+  "synthesized_at_utc": "2026-12-29T06:53:36.421483+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed_9_16",
+    "framing": "Full-bleed vertical 9:16 cinematic framing, maximizing immersive visual space without letterbox borders.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "cinematic and rhythm-synced",
-      "rule": "cut on downbeats with smooth cross-dissolves between moody fantasy vignettes"
+      "energy": "Dynamic and rhythmic, matching beat drops with smooth fluid transitions.",
+      "rule": "Cuts should align with emotional peaks and lyric progression, avoiding static lingers over 4 seconds."
     },
     "typography_hierarchy": {
-      "display_style": "elegant script / serif italic",
-      "secondary_style": "clean minimalist sans-serif",
-      "placement": "center-third layered over subject focal point",
-      "rule": "large flowing display font for primary hooks, subtle tracking for secondary lyric lines"
+      "display_style": "Elegant handwritten cursive or bold gothic serif with soft outer glow",
+      "secondary_style": "Clean minimalist sans-serif for contextual subtext",
+      "placement": "Central or lower third overlapping focal point characters/objects",
+      "rule": "Display typography must never obscure core character emotion or central action."
     },
     "active_word_highlight": {
-      "style": "bright golden-white glow with subtle scaling pop on the active sung word"
+      "style": "Bright warm gold/white color shift with subtle scale pulse on active lyrics."
     },
     "color_grading": {
-      "contrast_target": "deep cinematic shadows with rich warm midtones",
+      "contrast_target": "Rich cinematic contrast with deep noir shadows and warm highlights",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "desaturated moody teal-and-orange with crushed blacks"
+      "saturation_style": "Muted atmospheric tones with selective warm gold and crimson accents"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "high-impact opener with rapid kinetic typography zoom and heavy vignette push"
+      "rule": "Immediate visual impact featuring a high-contrast title card and rhythmic text entry to maximize retention."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "slow fade to dark with lingering warm glow and typography dissolve"
+      "style": "Smooth fade to deep shadow with lingering atmospheric glow and slow zoom out."
     }
   },
   "recommended_render_defaults": {

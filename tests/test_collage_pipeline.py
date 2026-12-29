@@ -218,6 +218,7 @@ class CollageScenePipelineTest(unittest.TestCase):
                     media_dir=media_dir,
                     asset_mode="collage_editorial",
                     frame_style="double_museum",
+                    cutouts_dir=media_dir / "empty_cutouts",
                 )
             self.assertIn("procedural_archival:2", source)
             self.assertEqual(len(scenes), 2)

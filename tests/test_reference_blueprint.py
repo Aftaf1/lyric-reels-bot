@@ -690,7 +690,11 @@ class ReferenceBlueprintTests(unittest.TestCase):
             self.assertLessEqual(len(props["sfxEvents"]), 8)
             for ev in props["sfxEvents"]:
                 self.assertTrue((remotion_dir / "public" / ev["src"]).exists())
+                self.assertGreaterEqual(ev["volume"], 0.25)
                 self.assertLessEqual(ev["volume"], 0.32)
+            # Confirm scene cuts align cleanly (priority 0 cues not swallowed by nearby transients)
+            event_times = [ev["time_sec"] for ev in props["sfxEvents"]]
+            self.assertIn(2.2, event_times)
             blocks = set(res["scene_blocks"])
             self.assertIn("EditorialTitleSlam", blocks)
             self.assertIn("MultiPlaneCollageScene", blocks)
@@ -698,7 +702,7 @@ class ReferenceBlueprintTests(unittest.TestCase):
             self.assertTrue(any(sc.get("cutoutSrc") == "media/cutouts/rose_cutout.png" for sc in props["scenes"]))
             self.assertTrue(any(sc.get("transitionIn") == "whip_pan" for sc in props["scenes"]))
 
-            # Verify LyricReel.tsx declares all 3 scene blocks, overlays, and Sequence SFX audio
+            # Verify LyricReel.tsx declares all 3 scene blocks, overlays, ducking, and Sequence SFX audio
             tsx = (ROOT / "remotion" / "src" / "LyricReel.tsx").read_text(encoding="utf-8")
             for token in (
                 "const MultiPlaneCollageScene:",
@@ -707,10 +711,32 @@ class ReferenceBlueprintTests(unittest.TestCase):
                 "props.grainOverlaySrc",
                 "props.lightLeakOverlaySrc",
                 "props.vignetteOverlaySrc",
-                "props.sfxEvents",
+                "mainAudioVolume",
                 "<Sequence ",
             ):
                 self.assertIn(token, tsx)
+
+    def test_seeded_cutouts_and_polished_sfx_specs(self) -> None:
+        import wave
+        cutouts = sorted((ROOT / "assets" / "cutouts").glob("*.png"))
+        self.assertGreaterEqual(len(cutouts), 4)
+        self.assertLessEqual(len(cutouts), 6)
+        for p in cutouts:
+            self.assertGreater(p.stat().st_size, 10_000, f"Cutout unexpectedly small: {p.name}")
+            with Image.open(p) as im:
+                self.assertEqual(im.mode, "RGBA", f"Cutout not RGBA: {p.name}")
+                ext_a = im.getchannel("A").getextrema()
+                self.assertEqual(ext_a[0], 0, f"Cutout missing transparent background pixels: {p.name}")
+                self.assertGreater(ext_a[1], 180, f"Cutout missing opaque subject pixels: {p.name}")
+
+        for name in ("whoosh.wav", "riser.wav", "paper_flip.wav", "sub_hit.wav"):
+            wav_p = ROOT / "assets" / "sfx" / name
+            self.assertTrue(wav_p.exists())
+            with wave.open(str(wav_p), "rb") as wf:
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertEqual(wf.getsampwidth(), 2)
+                self.assertEqual(wf.getframerate(), 44100)
+                self.assertGreater(wf.getnframes(), 10_000)
 
 
 if __name__ == "__main__":

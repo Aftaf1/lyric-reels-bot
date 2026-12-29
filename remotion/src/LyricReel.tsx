@@ -1470,16 +1470,31 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
     </div>
   );
 
+  const sfxEvents = props.sfxEvents || [];
+  const mainAudioVolume = (f: number) => {
+    const sec = f / Math.max(1, fps);
+    let duck = 0;
+    for (let i = 0; i < sfxEvents.length; i += 1) {
+      const dt = sec - (Number(sfxEvents[i].time_sec) || 0);
+      if (dt >= -0.04 && dt <= 0.34) {
+        const window = dt < 0 ? 1 + dt / 0.04 : 1 - dt / 0.34;
+        const depth = Math.max(0, window) * 0.11;
+        if (depth > duck) duck = depth;
+      }
+    }
+    return Math.max(0.82, 0.96 - duck);
+  };
+
   return (
     <AbsoluteFill style={{ backgroundColor: palette.bg, overflow: "hidden" }}>
-      {props.audioSrc ? <Audio src={staticFile(props.audioSrc)} volume={0.96} /> : null}
-      {(props.sfxEvents || []).map((ev, sIdx) => {
+      {props.audioSrc ? <Audio src={staticFile(props.audioSrc)} volume={mainAudioVolume} /> : null}
+      {sfxEvents.map((ev, sIdx) => {
         const startFrame = Math.max(0, Math.round((Number(ev.time_sec) || 0) * fps));
         const durFrames = Math.max(6, Math.round(fps * 1.8));
         if (!ev.src || startFrame >= Math.round(hookDur * fps)) return null;
         return (
           <Sequence key={`sfx-${sIdx}-${ev.sfx_kind}-${startFrame}`} from={startFrame} durationInFrames={durFrames}>
-            <Audio src={staticFile(ev.src)} volume={Math.min(0.32, Math.max(0.05, Number(ev.volume) || 0.2))} />
+            <Audio src={staticFile(ev.src)} volume={Math.min(0.32, Math.max(0.25, Number(ev.volume) || 0.28))} />
           </Sequence>
         );
       })}

@@ -805,10 +805,10 @@ def _composite_cutout_on_archival(
 
 
 _TRANSITION_TO_SFX = {
-    "whip_pan": ("whoosh.wav", "whoosh", 0.22),
-    "flash": ("sub_hit.wav", "sub_hit", 0.24),
-    "zoom_punch": ("sub_hit.wav", "sub_hit", 0.22),
-    "hard_cut": ("paper_flip.wav", "paper_flip", 0.18),
+    "whip_pan": ("whoosh.wav", "whoosh", 0.28),
+    "flash": ("sub_hit.wav", "sub_hit", 0.30),
+    "zoom_punch": ("sub_hit.wav", "sub_hit", 0.29),
+    "hard_cut": ("paper_flip.wav", "paper_flip", 0.26),
 }
 _SFX_KIND_FILES = {
     "whoosh": "whoosh.wav",
@@ -918,7 +918,7 @@ def _build_sfx_events(
     max_events: int = 8,
     min_gap_sec: float = 0.65,
 ) -> list[dict[str, Any]]:
-    """Stage seeded assets/sfx/*.wav files and map onset peaks + scene cuts to mix-safe Remotion <Audio> SFX events."""
+    """Stage seeded assets/sfx/*.wav files and map scene cuts (priority) + onset peaks to ducked Remotion <Audio> SFX (0.25-0.32)."""
     if not sfx_dir or not sfx_dir.exists() or hook_duration <= 0.6:
         return []
     available: dict[str, Path] = {}
@@ -934,20 +934,24 @@ def _build_sfx_events(
     for fname, src in available.items():
         shutil.copy2(src, sfx_out / fname)
 
-    candidates: list[tuple[float, str, str, float]] = []  # (time_sec, fname, kind, vol)
-    # 1. Opening impact cue (subtle beneath track intro)
+    candidates: list[tuple[int, float, str, str, float]] = []  # (priority, time_sec, fname, kind, vol)
+    # 1. Opening impact cue (priority 0 — subtle ducked hit beneath track intro)
     if "sub_hit.wav" in available:
-        candidates.append((0.04, "sub_hit.wav", "sub_hit", 0.25))
+        candidates.append((0, 0.04, "sub_hit.wav", "sub_hit", 0.29))
 
-    # 2. Scene cut transition SFX cues
+    # 2. Scene cut transition SFX cues (priority 0 — aligned strictly to cuts)
     for sc in scenes[1:]:
         t_cut = float(sc.get("start_sec") or 0.0)
         tx = str(sc.get("transitionIn") or "hard_cut")
-        fname, kind, vol = _TRANSITION_TO_SFX.get(tx, ("paper_flip.wav", "paper_flip", 0.18))
+        fname, kind, vol = _TRANSITION_TO_SFX.get(tx, ("paper_flip.wav", "paper_flip", 0.26))
         if fname in available and 0.25 <= t_cut <= hook_duration - 0.35:
-            candidates.append((round(t_cut, 3), fname, kind, vol))
+            candidates.append((0, round(t_cut, 3), fname, kind, vol))
 
-    # 3. Blueprint-measured audio transient peaks (viral preferred -> drive fallback)
+    # 3. Pre-outro riser swell leading into the final white outro card (priority 0)
+    if "riser.wav" in available and hook_duration >= 2.6:
+        candidates.append((0, round(max(0.4, hook_duration - 1.55), 3), "riser.wav", "riser", 0.26))
+
+    # 4. Blueprint-measured audio transient peaks (priority 1 — fills open gaps without overriding cuts)
     sfx_bp = viral_blueprint if (viral_blueprint and viral_blueprint.get("sfx_timestamps")) else (drive_blueprint or {})
     for peak in list(sfx_bp.get("sfx_timestamps") or [])[:12]:
         ts = float(peak.get("time_sec") or 0.0)
@@ -958,29 +962,26 @@ def _build_sfx_events(
         if fname not in available:
             continue
         strength = clamp(float(peak.get("strength") or 0.5), 0.2, 1.0)
-        vol = round(0.12 + 0.12 * strength, 3)
-        candidates.append((round(ts, 3), fname, kind, vol))
+        vol = round(0.25 + 0.06 * strength, 3)
+        candidates.append((1, round(ts, 3), fname, kind, vol))
 
-    # 4. Pre-outro riser swell leading into the final white outro card
-    if "riser.wav" in available and hook_duration >= 2.6:
-        candidates.append((round(max(0.4, hook_duration - 1.55), 3), "riser.wav", "riser", 0.18))
-
-    # Sort & space out events so SFX never clutter the vocal mix.
-    candidates.sort(key=lambda item: item[0])
+    # Select priority-0 cut cues first so nearby transients never swallow scene cuts, then fill remaining gaps.
+    candidates.sort(key=lambda item: (item[0], item[1]))
     chosen: list[dict[str, Any]] = []
-    for ts, fname, kind, vol in candidates:
+    for _prio, ts, fname, kind, vol in candidates:
         if len(chosen) >= max_events:
             break
-        if chosen and (ts - chosen[-1]["time_sec"]) < min_gap_sec:
+        if any(abs(ts - ev["time_sec"]) < min_gap_sec for ev in chosen):
             continue
         chosen.append(
             {
                 "time_sec": round(clamp(ts, 0.0, max(0.0, hook_duration - 0.15)), 3),
                 "src": f"media/sfx/{fname}",
                 "sfx_kind": kind,
-                "volume": round(clamp(vol, 0.08, 0.32), 3),
+                "volume": round(clamp(vol, 0.25, 0.32), 3),
             }
         )
+    chosen.sort(key=lambda ev: ev["time_sec"])
     return chosen
 
 

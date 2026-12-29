@@ -156,7 +156,8 @@ const CollageInsertPlane: React.FC<{
   stageW: number;
   stageH: number;
 }> = ({ scene, localNorm, beatPulse, accent, textColor, bodyFontFamily, stageW, stageH }) => {
-  if (!scene.foregroundSrc) return null;
+  const resolvedForeground = scene.foregroundSrc || scene.src;
+  if (!resolvedForeground) return null;
 
   const isLandscape = stageW > stageH;
   const shape = scene.cutoutShape || "editorial_rect";
@@ -273,7 +274,7 @@ const CollageInsertPlane: React.FC<{
             }}
           >
             <Img
-              src={staticFile(scene.foregroundSrc)}
+              src={staticFile(resolvedForeground)}
               style={{
                 width: "100%",
                 height: "100%",
@@ -929,7 +930,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const activeWordScale = Math.min(1.25, Math.max(1.01, props.activeWordScale ?? 1.08));
   const kenBurnsZoom = Math.min(1.26, Math.max(1.06, props.kenBurnsZoom ?? 1.13));
   const particleCount = Math.min(40, Math.max(0, Math.round(props.particleCount ?? 18)));
-  const enableCollageFrames = props.enableCollageFrames ?? (props.assetMode !== "dropin_clips" && props.assetMode !== "artwork");
+  const enableCollageFrames = props.enableCollageFrames ?? true;
   const paperTextureOpacity = Math.min(0.45, Math.max(0, props.paperTextureOpacity ?? 0.2));
   const frameStyle = props.frameStyle || (enableCollageFrames ? "ornate_gold" : "none");
 

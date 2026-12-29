@@ -294,9 +294,9 @@ def run(
         print(f"[lyric_sync] Loading Faster-Whisper model='{model_size}' (CPU, int8)...")
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-        prompt_seed = (canonical_text[:300] if canonical_text else "Ishq hai") + " Satranga Arijit Singh"
-        whisper_lang = "hi"
-        print(f"[lyric_sync] Transcribing {audio_path.name} with word-level timestamps (lang={whisper_lang or 'hi'})...")
+        prompt_seed = (canonical_text[:300] if canonical_text else "Tum se hi") + " Arijit Singh"
+        whisper_lang = whisper_lang or "hi"
+        print(f"[lyric_sync] Transcribing {audio_path.name} with word-level timestamps (lang={whisper_lang})...")
         segments, info = model.transcribe(
             str(audio_path),
             language=whisper_lang or "hi",
@@ -359,7 +359,7 @@ def run(
                             ]
                     except Exception as exc:  # noqa: BLE001
                         print(f"[lyric_sync] Alignment fallback ({exc})")
-            if script_mode == "romanized":
+            if script_mode == "romanized" or not detected_lang.lower().startswith("en"):
                 deduped = _romanize_words_1to1(deduped, detected_lang, gemini_api_key=gemini_api_key)
             phrases = _group_words_into_phrases(deduped, max_words=max_words)
             words = [w for p in phrases for w in p["words"]]

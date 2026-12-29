@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-29T08:49:15.572755+00:00",
+  "synthesized_at_utc": "2026-12-29T09:45:55.727233+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed 9:16 vertical video with smooth continuous Ken Burns slow zooms, completely filling the frame without letterboxing.",
+    "framing": "Full-bleed 9:16 vertical orientation optimized for immersive mobile viewing without letterboxing.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "dreamy, rhythmic, cinematic flow matching musical beats",
-      "rule": "sync scene transitions and word reveals precisely to primary downbeats and lyrical cadence"
+      "energy": "Dynamic and rhythmic with smooth transitional flows matching musical beats.",
+      "rule": "Cuts should align with lyrical cadence and emotional shifts, maintaining high visual momentum."
     },
     "typography_hierarchy": {
-      "display_style": "elegant handwritten script or high-contrast serif font with soft external glow",
-      "secondary_style": "clean sans-serif sub-captioning for context and readability",
-      "placement": "centered or dynamic lower-third overlaying focal points of the visuals",
-      "rule": "maintain high contrast against background tones without obstructing primary characters or focal points"
+      "display_style": "Bold cinematic serif or heavy script with outer glow and drop shadow",
+      "secondary_style": "Clean minimal sans-serif tracking for subtext",
+      "placement": "Center-weighted or lower third positioned over negative space",
+      "rule": "Ensure high legibility against varied background luminance using subtle strokes and glows."
     },
     "active_word_highlight": {
-      "style": "word-by-word illumination with color shifts (e.g., warm golden or soft white) and subtle scale punch on active delivery"
+      "style": "Bright accent color pop with scale pulse or luminous glow on currently spoken words."
     },
     "color_grading": {
-      "contrast_target": "moody, cinematic tone with rich shadow depth and controlled highlights",
+      "contrast_target": "Deep cinematic contrast with rich shadows and controlled highlights",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "rich, warm-toned vintage grade with desaturated deep shadows and glowing highlights"
+      "saturation_style": "Moody desaturated base tones with warm golden or cool blue thematic grading."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "start with an immediate high-impact visual statement and striking title card to maximize initial retention"
+      "rule": "Immediate striking visual and bold typography display within the first 2 seconds to maximize viewer retention."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade-out to dark cinematic vignette with lingering title text"
+      "style": "Smooth fade to black with gentle typographic drift and softening ambient audio trail."
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
     "cross_dissolve_sec": 0.6,
     "grain_strength": 0.06,
-    "vignette_strength": 0.42,
+    "vignette_strength": 0.45,
     "glow_intensity": 0.16,
-    "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.13
+    "light_leak_opacity": 0.16,
+    "ken_burns_zoom": 1.16
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

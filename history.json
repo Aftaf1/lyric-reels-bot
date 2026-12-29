@@ -743,6 +743,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-29T10:01:31.315859+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Tum Se Hi",
+      "artist": "Pritam, Mohit Chauhan",
+      "song_key": "tum se hi::pritam mohit chauhan",
+      "language": "Hindi",
+      "archetype_id": "warm_golden_hour_nostalgia",
+      "original_concept": "A vintage brass compass resting on a sun-drenched wooden windowsill slowly rotates, its needle spinning from absolute magnetic isolation to pointing directly toward a pair of entwined hands framed in warm afternoon light.",
+      "palette_primary": "#E6B89C",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 18.0,
+      "hook_duration_sec": 16.6,
+      "payoff_requires_extension": true,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 2.4,
+      "style_parity_score": 2.4,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

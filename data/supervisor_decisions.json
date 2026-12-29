@@ -5,7 +5,7 @@
     "max_vision_retries": 2
   },
   "last_bottleneck_category": "vision_editorial_collage_layering",
-  "consecutive_bottleneck_count": 1,
+  "consecutive_bottleneck_count": 2,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -1913,7 +1913,62 @@
         "4. Audio-to-lyric synchronization and collage layering assets require ongoing self-coder refinement.",
         "5. Pipeline remains in observation mode to prevent over-fitting or regression on recent runs."
       ]
+    },
+    {
+      "timestamp": "2026-12-29T03:04:33.526970+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.8-flash",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.2)",
+        "renderer": "degraded (procedural art)",
+        "vision_critic": "below_gate (3.9, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 2.9,
+        "curr_vision_score": 3.9,
+        "vision_delta": 1.0,
+        "avg_recent_vision_score": 2.99,
+        "avg_recent_plan_score": 8.62,
+        "curr_plan_score": 8.2,
+        "trend_direction": "improving",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_editorial_collage_layering",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 2,
+      "runs_since_last_edit": 3,
+      "cooldown_active": false,
+      "reasoning": "The renderer falls back to procedural gradients and abstract stock graphics instead of multi-layered editorial collage art, triggering heavy visual penalties. Hyperparameter tuning cannot resolve missing character art assets or the outro watermark overlay defect.",
+      "recommended_human_action": "Ingest layered anime/character collage assets into renderer pipeline and patch overlapping outro watermark bug.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "streak=2, no safe non-locked edit applicable",
+      "vision_score_at_decision": 3.9,
+      "hard_failures_at_decision": 3,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Bootcamp round 19 scored 3.9/10, remaining gated due to low editorial collage layering (3.5/10) and failed blind parity.",
+        "Renderer is degraded, relying on flat procedural animations rather than the multi-layered anime romance collage seen in reference reels.",
+        "An outro watermark clean-up defect produced duplicate overlapping @lyrisongs text, triggering an additional -1.5 penalty.",
+        "Cooldown is inactive, but parameter adjustments are intentionally withheld to prevent repeating previous render regressions.",
+        "Immediate focus: Provide layered graphic assets and fix outro watermark text rendering in code."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-29T00:36:12.987946+00:00"
+  "last_run_utc": "2026-12-29T03:04:33.526970+00:00"
 }

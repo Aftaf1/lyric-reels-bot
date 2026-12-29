@@ -575,6 +575,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-29T03:04:33.531742+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Husn",
+      "artist": "Anuv Jain",
+      "song_key": "husn::anuv jain",
+      "language": "Hindi",
+      "archetype_id": "midnight_blue_velvet_cinema",
+      "original_concept": "A solitary paper lantern floating within a dark, mist-filled room, slowly dissolving into drifting golden embers as the acoustic strings swell and fade.",
+      "palette_primary": "#E2E8F0",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "slowed_reverb",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 14.2,
+      "hook_duration_sec": 12.8,
+      "payoff_requires_extension": false,
+      "duration_source": "retention_heuristic",
+      "critic_score": 8.2,
+      "vision_score": 3.9,
+      "style_parity_score": 3.9,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

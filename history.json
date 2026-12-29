@@ -687,6 +687,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-29T07:57:51.214786+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Before You Go",
+      "artist": "Lewis Capaldi",
+      "song_key": "before you go::lewis capaldi",
+      "language": "English",
+      "archetype_id": "midnight_blue_velvet_cinema",
+      "original_concept": "A solitary ceramic teacup left cooling on a frost-covered balcony at dawn, its rising steam catching the pale morning light as heavy shadows linger in the background, mirroring unspoken goodbyes.",
+      "palette_primary": "#E2E8F0",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 14.0,
+      "hook_duration_sec": 12.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.6,
+      "vision_score": 5.4,
+      "style_parity_score": 5.4,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

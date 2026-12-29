@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-29T07:48:55.453634+00:00",
+  "synthesized_at_utc": "2026-12-29T08:49:15.572755+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed_9_16_no_letterbox",
+    "framing": "full_bleed 9:16 vertical video with smooth continuous Ken Burns slow zooms, completely filling the frame without letterboxing.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "high emotional resonance with cinematic rhythm",
-      "rule": "match cuts to heavy lyrical emphasis and beat drops"
+      "energy": "dreamy, rhythmic, cinematic flow matching musical beats",
+      "rule": "sync scene transitions and word reveals precisely to primary downbeats and lyrical cadence"
     },
     "typography_hierarchy": {
-      "display_style": "bold glowing script / distressed serif",
-      "secondary_style": "clean minimalist tracking sans-serif",
-      "placement": "center-third floating over focal depth",
-      "rule": "maintain high contrast against dark moody backgrounds for instant readability"
+      "display_style": "elegant handwritten script or high-contrast serif font with soft external glow",
+      "secondary_style": "clean sans-serif sub-captioning for context and readability",
+      "placement": "centered or dynamic lower-third overlaying focal points of the visuals",
+      "rule": "maintain high contrast against background tones without obstructing primary characters or focal points"
     },
     "active_word_highlight": {
-      "style": "bright golden-white emissive glow with scaling pulse"
+      "style": "word-by-word illumination with color shifts (e.g., warm golden or soft white) and subtle scale punch on active delivery"
     },
     "color_grading": {
-      "contrast_target": "deep cinematic shadows with rich warm midtones",
+      "contrast_target": "moody, cinematic tone with rich shadow depth and controlled highlights",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "subdued desaturated color palette with golden hour accents"
+      "saturation_style": "rich, warm-toned vintage grade with desaturated deep shadows and glowing highlights"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "immediate high-impact visual and lyrical entrance to capture attention within the first two seconds"
+      "rule": "start with an immediate high-impact visual statement and striking title card to maximize initial retention"
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade-out with lingering ambient glow and slow zoom deceleration"
+      "style": "smooth fade-out to dark cinematic vignette with lingering title text"
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.5,
+    "cross_dissolve_sec": 0.6,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
-    "glow_intensity": 0.18,
+    "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.15
+    "ken_burns_zoom": 1.13
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

@@ -4,8 +4,8 @@
     "max_critic_retries": 2,
     "max_vision_retries": 2
   },
-  "last_bottleneck_category": "vision_editorial_collage_layering",
-  "consecutive_bottleneck_count": 6,
+  "last_bottleneck_category": "vision_lyric_accuracy_clarity",
+  "consecutive_bottleneck_count": 1,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -2838,17 +2838,74 @@
       "validation_note": "py_compile + locked-guard invariants passed",
       "vision_score_at_decision": 5.4,
       "hard_failures_at_decision": 6,
-      "evaluated": false,
+      "evaluated": true,
       "reverted": false,
-      "outcome": "pending_next_run",
+      "outcome": "kept",
       "executive_summary_5lines": [
         "Meta-Supervisor inspection completed successfully for bootcamp run mode.",
         "Vision critic identifies persistent bottlenecks in editorial collage layering and lyric accuracy.",
         "Adjusted playbook weights to prioritize typography, motion pacing, and lyric clarity.",
         "Refined render defaults to enhance glow intensity and dynamic Ken Burns zoom.",
         "All adjustments strictly adhere to non-locked parameter tuning rules."
+      ],
+      "evaluated_at_utc": "2026-12-29T09:00:40.226442+00:00",
+      "next_run_vision_score": 7.0
+    },
+    {
+      "timestamp": "2026-12-29T09:00:50.119246+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (procedural_archival)",
+        "vision_critic": "below_gate (7.0, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 5.4,
+        "curr_vision_score": 7.0,
+        "vision_delta": 1.6,
+        "avg_recent_vision_score": 2.86,
+        "avg_recent_plan_score": 8.56,
+        "curr_plan_score": 8.7,
+        "trend_direction": "improving",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_lyric_accuracy_clarity",
+      "bottleneck_severity": "critical",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": 1,
+      "cooldown_active": false,
+      "reasoning": "A critical data mismatch between the audio track ('Satranga') and the rendered on-screen lyrics ('Ve Haaniyaan') caused a severe penalty in lyric accuracy and clarity, blocking overall gate approval despite a rising trend.",
+      "recommended_human_action": "Verify asset synchronization and lyric alignment pipeline to prevent audio/text cross-contamination.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "streak=1, no safe non-locked edit applicable",
+      "vision_score_at_decision": 7.0,
+      "hard_failures_at_decision": 4,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "1. Vision critic blocked the upload gate with a 7.0/10 score due to a critical audio-to-lyric mismatch.",
+        "2. On-screen text displayed 'Ve Haaniyaan' while the audio track played Arijit Singh's 'Satranga'.",
+        "3. Although vision score improved from previous runs (+1.6 delta), the hard failure capped the score.",
+        "4. Parameter tuning is held steady as the root cause is data/sync alignment rather than weight tuning.",
+        "5. Pipeline remains in bootcamp mode (round 23) awaiting strict lyric-to-audio synchronization fixes."
       ]
     }
   ],
-  "last_run_utc": "2026-12-29T07:57:51.209770+00:00"
+  "last_run_utc": "2026-12-29T09:00:50.119246+00:00"
 }

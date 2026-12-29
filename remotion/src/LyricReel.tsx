@@ -948,11 +948,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Fade out persistent watermark/credit cleanly before the final white fade-out card so it never bleeds through.
   const watermarkOpacity = interpolate(
     t,
-    [Math.max(0, outroStart - 0.95), Math.max(0, outroStart - 0.35)],
+    [Math.max(0, outroStart - 0.95), Math.max(0, outroStart - 0.05)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const hidePersistentChrome = outroOpacity > 0.02 || watermarkOpacity <= 0.01;
+  const hidePersistentChrome = outroOpacity > 0.01 || t >= outroStart - 0.02;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;

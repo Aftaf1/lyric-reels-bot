@@ -715,6 +715,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-29T09:00:50.126229+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Satranga",
+      "artist": "Arijit Singh, Shreyas Puranik",
+      "song_key": "satranga::arijit singh shreyas puranik",
+      "language": "Hindi",
+      "archetype_id": "tactile_storybook_surrealism",
+      "original_concept": "A hand-carved wooden clock pendulum swings back and forth in an amber-lit room, its heavy brass bob reflecting shifting shadows and dried marigold petals that drift upward against gravity.",
+      "palette_primary": "#D97706",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 14.0,
+      "hook_duration_sec": 12.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 7.0,
+      "style_parity_score": 7.4,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

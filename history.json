@@ -547,6 +547,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-29T00:36:12.993666+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Hass Hass",
+      "artist": "Diljit Dosanjh, Sia",
+      "song_key": "hass hass::diljit dosanjh sia",
+      "language": "Punjabi / English",
+      "archetype_id": "tactile_storybook_surrealism",
+      "original_concept": "A fragile ceramic porcelain mask sits on a weathered concrete block under a persistent indoor drizzle of heavy indigo droplets, slowly cracking down the center as silver tears leak outward to wash away the accumulated dust.",
+      "palette_primary": "#E2E8F0",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 12.0,
+      "hook_duration_sec": 10.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.4,
+      "vision_score": 2.9,
+      "style_parity_score": 2.9,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

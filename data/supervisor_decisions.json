@@ -4,7 +4,7 @@
     "max_critic_retries": 2,
     "max_vision_retries": 2
   },
-  "last_bottleneck_category": "vision_lyric_accuracy_clarity",
+  "last_bottleneck_category": "vision_editorial_collage_layering",
   "consecutive_bottleneck_count": 1,
   "decisions": [
     {
@@ -1858,7 +1858,62 @@
         "Self-coder has attempted script and Remotion patches to resolve transcription and layout errors.",
         "System will observe current iteration and await stabilization before proposing further config tweaks."
       ]
+    },
+    {
+      "timestamp": "2026-12-29T00:36:12.987946+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.4)",
+        "renderer": "degraded (procedural art)",
+        "vision_critic": "below_gate (2.9, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 2.6,
+        "curr_vision_score": 2.9,
+        "vision_delta": 0.3,
+        "avg_recent_vision_score": 3.51,
+        "avg_recent_plan_score": 8.65,
+        "curr_plan_score": 8.4,
+        "trend_direction": "improving",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_editorial_collage_layering",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": 2,
+      "cooldown_active": true,
+      "reasoning": "Cooldown is active (`cooldown_active: true`) and `consecutive_bottleneck_count` is 1, so parameter tweaks are disallowed per protocol. We must observe and let agents stabilize.",
+      "recommended_human_action": "Improve editorial_collage_layering via assets/clips or review comparison_sheet.jpg.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "hard guards locked",
+      "vision_score_at_decision": 2.9,
+      "hard_failures_at_decision": 6,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "1. Meta-Supervisor Founder Agent inspection completed for @lyrisongs bootcamp pipeline.",
+        "2. Primary bottleneck remains vision_critic with score 2.9/10 and failed blind parity checks.",
+        "3. Cooldown is active and consecutive bottleneck count is 1; parameter tweaks are withheld.",
+        "4. Audio-to-lyric synchronization and collage layering assets require ongoing self-coder refinement.",
+        "5. Pipeline remains in observation mode to prevent over-fitting or regression on recent runs."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-28T23:47:33.008405+00:00"
+  "last_run_utc": "2026-12-29T00:36:12.987946+00:00"
 }

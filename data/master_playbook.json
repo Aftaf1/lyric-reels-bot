@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-29T04:57:57.333607+00:00",
+  "synthesized_at_utc": "2026-12-29T06:21:58.734714+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed_9_16_vertical",
+    "framing": "full_bleed_9_16",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "high_emotional_momentum",
-      "rule": "match cuts on lyrical emphasis and beat drops with smooth cross-dissolves"
+      "energy": "cinematic and rhythm-synced",
+      "rule": "cut on downbeats with smooth cross-dissolves between moody fantasy vignettes"
     },
     "typography_hierarchy": {
-      "display_style": "elegant_bold_script_or_gothic",
-      "secondary_style": "clean_minimalist_sans",
-      "placement": "center_third_overlay",
-      "rule": "maintain high contrast against dark cinematic backgrounds with soft drop shadows"
+      "display_style": "elegant script / serif italic",
+      "secondary_style": "clean minimalist sans-serif",
+      "placement": "center-third layered over subject focal point",
+      "rule": "large flowing display font for primary hooks, subtle tracking for secondary lyric lines"
     },
     "active_word_highlight": {
-      "style": "bright_glow_with_scale_pulse"
+      "style": "bright golden-white glow with subtle scaling pop on the active sung word"
     },
     "color_grading": {
-      "contrast_target": "cinematic_deep_shadows",
+      "contrast_target": "deep cinematic shadows with rich warm midtones",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "rich_muted_tones_with_warm_highlights"
+      "saturation_style": "desaturated moody teal-and-orange with crushed blacks"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "immediate visual impact with stylized title reveal and strong focal zoom"
+      "rule": "high-impact opener with rapid kinetic typography zoom and heavy vignette push"
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to black with lingering typographic glow"
+      "style": "slow fade to dark with lingering warm glow and typography dissolve"
     }
   },
   "recommended_render_defaults": {

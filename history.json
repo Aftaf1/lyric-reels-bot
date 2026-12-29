@@ -827,6 +827,34 @@
       "dry_run": false,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-29T18:56:33.626471+00:00",
+      "run_mode": "manual",
+      "song_title": "Espresso",
+      "artist": "Sabrina Carpenter",
+      "song_key": "espresso::sabrina carpenter",
+      "language": "English",
+      "archetype_id": "minimalist_editorial_kinetic",
+      "original_concept": "A sleek, sun-drenched rooftop terrace at golden hour where melting espresso ice cubes catch prismatic light refractions, shifting dynamically into a hypnotic, shadowed lounge setting as the infatuation deepens.",
+      "palette_primary": "#E6C594",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.5,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

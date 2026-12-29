@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-29T13:56:06.090106+00:00",
+  "synthesized_at_utc": "2026-12-29T18:17:12.042380+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed_9_16",
+    "framing": "Full-bleed 9:16 vertical video with zero letterboxing, maintaining edge-to-edge immersive coverage and subtle Ken Burns push-in zoom (1.13x) across primary frames.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "cinematic and rhythmic",
-      "rule": "synchronize cuts directly with lyric delivery and audio transients while maintaining an engaging visual tempo"
+      "energy": "Cinematic and rhythmic, perfectly timed to musical beats and lyric reveals with dynamic transitional fades.",
+      "rule": "Cuts must be synchronized to strong beat drops or lyric progression, avoiding static lingers while keeping visual breathing room."
     },
     "typography_hierarchy": {
-      "display_style": "elegant cursive or serif font with soft external glow",
-      "secondary_style": "clean minimalist sans-serif for sub-captions",
-      "placement": "center third or dynamic lower third avoiding UI obstructions",
-      "rule": "maintain high legibility against varied background luminance using drop shadows and inner glows"
+      "display_style": "Elegant handwritten script or high-contrast serif with soft outer glow, centered prominently for key emotional words.",
+      "secondary_style": "Clean, minimalist sans-serif or tracked-out tracked uppercase for supporting lyric lines.",
+      "placement": "Lower-third to center frame, adjusted dynamically to avoid key visual subjects in the background imagery.",
+      "rule": "Maintain high readability against variable backgrounds using a soft drop shadow or slight background vignette gradient."
     },
     "active_word_highlight": {
-      "style": "bright white or gold luminance pop with subtle scale interpolation on the current lyric word"
+      "style": "Immediate scale pop and color shift to bright warm gold or pristine white upon active vocal delivery, accompanied by subtle glow expansion."
     },
     "color_grading": {
-      "contrast_target": "rich dark cinematic tones with controlled highlights",
+      "contrast_target": "Rich cinematic contrast with deep obsidian blacks, warm cinematic midtones, and subdued highlights.",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "muted vintage palette with selective warm golden or dramatic crimson accents"
+      "saturation_style": "Deeply moody and atmospheric with selective warmth on skin tones and glowing elements against cool dark backgrounds."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "open with a high-impact atmospheric title card and immediate lyrical sync to secure viewer retention within the first two seconds"
+      "rule": "Open with an immediate high-impact visual frame paired with the first primary lyric pop to capture viewer attention instantly within the first 2 seconds."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to deep cinematic black with lingering typography fade-out"
+      "style": "Smooth cross-fade to dark atmospheric vignette with a lingering echo of the final word dissolve."
     }
   },
   "recommended_render_defaults": {

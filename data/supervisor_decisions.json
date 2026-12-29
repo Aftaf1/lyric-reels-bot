@@ -4,7 +4,7 @@
     "max_critic_retries": 2,
     "max_vision_retries": 4
   },
-  "last_bottleneck_category": "scout_blocked",
+  "last_bottleneck_category": "vision_motion_pacing_energy",
   "consecutive_bottleneck_count": 1,
   "decisions": [
     {
@@ -3401,7 +3401,62 @@
         "Cooldown remains active with 2 runs since last edit and consecutive failure count below threshold.",
         "Holding all playbook and render parameters steady while observing scout ingestion health."
       ]
+    },
+    {
+      "timestamp": "2026-12-29T18:56:33.616828+00:00",
+      "run_mode": "manual",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.5)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "below_gate (6.2, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 6.2,
+        "curr_vision_score": 6.2,
+        "vision_delta": 0.0,
+        "avg_recent_vision_score": 4.14,
+        "avg_recent_plan_score": 8.6,
+        "curr_plan_score": 8.5,
+        "trend_direction": "flat",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_motion_pacing_energy",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": 3,
+      "cooldown_active": false,
+      "reasoning": "Although consecutive_bottleneck_count is 1 and runs_since_last_edit is 3, tuning is currently restricted because min_repeat_for_tuning is 2 in manual mode and cooldown rules apply. We continue to observe while maintaining steady playbook parameters.",
+      "recommended_human_action": "Improve motion_pacing_energy via assets/clips or review comparison_sheet.jpg.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "hard guards locked",
+      "vision_score_at_decision": 6.2,
+      "hard_failures_at_decision": 3,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Run mode is set to manual with the pipeline currently blocked at the vision critic stage.",
+        "The primary bottleneck stems from motion pacing energy and blueprint drive correlation mismatches.",
+        "Consecutive bottleneck count is 1, which remains below the required threshold of 2 for manual tuning edits.",
+        "Render outputs showcase strong editorial framing and typography, but motion sync requires calibration.",
+        "Holding further parameter adjustments constant while observing system behavior for the next run cycle."
+      ]
     }
   ],
-  "last_run_utc": "2026-12-29T14:13:58.563773+00:00"
+  "last_run_utc": "2026-12-29T18:56:33.616828+00:00"
 }

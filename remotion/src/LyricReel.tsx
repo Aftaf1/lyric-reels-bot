@@ -164,12 +164,12 @@ const CollageInsertPlane: React.FC<{
   const idx = scene.index || 1;
   const dirSign = idx % 2 === 0 ? 1 : -1;
 
-  // Differential parallax opposite/diagonal to background plane for tangible depth
-  const pScale = interpolate(localNorm, [0, 1], [1.0, 1.0 + 0.08 * pf]) + beatPulse * 0.012;
-  const pTx = interpolate(localNorm, [0, 1], [-18 * dirSign * pf, 18 * dirSign * pf]);
-  const pTy = interpolate(localNorm, [0, 1], [14 * pf, -16 * pf]);
-  const baseTilt = shape === "polaroid" ? dirSign * 3.2 : shape === "torn_paper" ? dirSign * -2.2 : dirSign * 1.1;
-  const tilt = baseTilt + interpolate(localNorm, [0, 1], [-0.7 * dirSign, 0.7 * dirSign]);
+  // Enhanced multi-plane character art collage movement with Ken Burns depth & dynamic floating parallax
+  const pScale = interpolate(localNorm, [0, 1], [1.02, 1.12 + 0.09 * pf]) + beatPulse * 0.022;
+  const pTx = interpolate(localNorm, [0, 1], [-24 * dirSign * pf, 24 * dirSign * pf]);
+  const pTy = interpolate(localNorm, [0, 1], [18 * pf, -20 * pf]);
+  const baseTilt = shape === "polaroid" ? dirSign * 4.2 : shape === "torn_paper" ? dirSign * -3.0 : dirSign * 1.8;
+  const tilt = baseTilt + interpolate(localNorm, [0, 1], [-1.2 * dirSign, 1.2 * dirSign]);
 
   const cardW = Math.round(
     stageW * (isLandscape ? (shape === "oval_frame" ? 0.27 : 0.28) : shape === "oval_frame" ? 0.54 : 0.62),
@@ -231,6 +231,7 @@ const CollageInsertPlane: React.FC<{
       >
         {/* Offset backing plate for physical collage depth */}
         <div
+          className="collage-plate"
           style={{
             position: "absolute",
             inset: 0,
@@ -948,11 +949,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Fade out persistent watermark/credit cleanly before the final white fade-out card so it never bleeds through.
   const watermarkOpacity = interpolate(
     t,
-    [Math.max(0, outroStart - 0.95), Math.max(0, outroStart - 0.35)],
+    [Math.max(0, outroStart - 0.5), Math.max(0, outroStart)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const hidePersistentChrome = outroOpacity > 0.02 || watermarkOpacity <= 0.01;
+  const hidePersistentChrome = t >= outroStart - 0.1;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;
@@ -1101,7 +1102,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       />
 
       {/* Foreground ornate editorial frame (fades cleanly out before white outro card) */}
-      {!hidePersistentChrome && outroOpacity <= 0.005 ? (
+      {!hidePersistentChrome ? (
         <EditorialFrameOverlay
           frameStyle={effectiveFrameStyle}
           accent={palette.accent}
@@ -1151,7 +1152,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
               </div>
             ) : null}
             {/* Branding inside landscape frame (hidden on white outro card) */}
-            {!hidePersistentChrome && outroOpacity <= 0.005 ? (
+            {watermarkOpacity > 0.01 && outroOpacity <= 0.005 ? (
               <div
                 style={{
                   position: "absolute",
@@ -1218,7 +1219,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
             {renderStageInner()}
           </div>
 
-          {!hidePersistentChrome && outroOpacity <= 0.005 ? (
+          {watermarkOpacity > 0.01 && outroOpacity <= 0.005 ? (
             <div
               style={{
                 position: "absolute",
@@ -1297,7 +1298,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
             </div>
           ) : null}
 
-          {!hidePersistentChrome && outroOpacity <= 0.005 ? (
+          {watermarkOpacity > 0.01 && outroOpacity <= 0.005 ? (
             <div
               style={{
                 position: "absolute",

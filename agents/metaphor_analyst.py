@@ -38,12 +38,16 @@ BANNED_CLICHE_TERMS = [
 
 
 def target_phrase_count_bounds(hook_duration: float) -> tuple[int, int]:
-    """Return appropriate (min, max) lyric phrase count for a retention-planned hook duration."""
+    """Return appropriate (min, max) lyric phrase count for the target hook duration."""
     if hook_duration < 8.5:
         return (3, 4)
     if hook_duration < 12.0:
         return (4, 5)
-    return (5, 6)
+    if hook_duration < 22.0:
+        return (5, 6)
+    if hook_duration < 35.0:
+        return (8, 12)
+    return (12, 18)
 
 
 def _normalize_phrases(raw_phrases: list[dict], hook_duration: float) -> list[dict]:
@@ -98,7 +102,7 @@ def _normalize_phrases(raw_phrases: list[dict], hook_duration: float) -> list[di
 
 
 def _fallback_metaphor_plan(track_info: dict, critic_feedback: str = "") -> dict:
-    hook_duration = float(track_info.get("hook_duration_sec") or 12.0)
+    hook_duration = float(track_info.get("hook_duration_sec") or 43.6)
     hint = str(track_info.get("hook_lyrics_hint") or "").strip()
     title = str(track_info.get("title") or "Untitled").strip()
     lang = str(track_info.get("language") or "Hindi").strip()
@@ -145,23 +149,92 @@ def _fallback_metaphor_plan(track_info: dict, critic_feedback: str = "") -> dict
             "emotion_intensity": 0.92,
             "kinetic_cue": "fade_rise",
         },
+        {
+            "lyric": "Phir se chal pade bina kahe",
+            "english_meaning": "Walking forward gently even with things left unsaid.",
+            "metaphor_concept": "Wet footsteps stretching down an empty midnight footpath fading into silver mist.",
+            "image_prompt": "empty wet city footpath after rain illuminated by a distant pale streetlamp vanishing into mist, quiet resolve, cinematic film frame, no text, no watermark",
+            "emotion_intensity": 0.72,
+            "kinetic_cue": "fade_rise",
+        },
+        {
+            "lyric": "Darwaaze pe ruk kar mud jaana",
+            "english_meaning": "Pausing at the threshold before leaving everything behind.",
+            "metaphor_concept": "A brass pocket watch resting open on a worn stone windowsill overlooking twilight clouds.",
+            "image_prompt": "open antique brass pocket watch on a weathered stone windowsill with amber dusk clouds behind, archival editorial photography, no text, no numbers, no watermark",
+            "emotion_intensity": 0.79,
+            "kinetic_cue": "fade_rise",
+        },
+        {
+            "lyric": "Kaagaz pe likha woh adhoora khat",
+            "english_meaning": "An unfinished letter holding everything never spoken aloud.",
+            "metaphor_concept": "Folded cotton parchment sealed with crimson wax beneath a slant of candlelight on dark walnut.",
+            "image_prompt": "folded cream cotton letter sealed with deep crimson wax beside a warm candle flame on dark walnut wood, chiaroscuro museum mood, no text, no writing, no watermark",
+            "emotion_intensity": 0.84,
+            "kinetic_cue": "pop_scale",
+        },
+        {
+            "lyric": "Bheegi sadak pe chamakti shaam",
+            "english_meaning": "Evening lights fractured into reflections after the rain.",
+            "metaphor_concept": "Amber lantern glow rippling across a dark cobblestone puddle beside fallen olive leaves.",
+            "image_prompt": "warm golden lantern reflection trembling across a dark rain puddle on cobblestones with olive leaves, shallow depth, 35mm cinema still, no text, no watermark",
+            "emotion_intensity": 0.76,
+            "kinetic_cue": "fade_rise",
+        },
+        {
+            "lyric": "Khamosh kamre mein sur ab bhi hain",
+            "english_meaning": "Even after the song ends, its stillness fills the room.",
+            "metaphor_concept": "Untouched ivory piano keys bathed in a diagonal sliver of silver moonlight.",
+            "image_prompt": "close-up of vintage piano keys illuminated by a single sharp beam of moonlight through blinds, dust in air, moody editorial frame, no text, no watermark",
+            "emotion_intensity": 0.82,
+            "kinetic_cue": "fade_rise",
+        },
+        {
+            "lyric": "Hawa ne phir se chhoo liya chehra",
+            "english_meaning": "A cool breeze bringing back a distant season.",
+            "metaphor_concept": "Rain-beaded wrought iron balcony railing facing deep indigo mountain fog at dawn.",
+            "image_prompt": "raindrops glistening along a vintage iron balcony railing with misty indigo hills emerging at dawn, poetic fine art frame, no text, no watermark",
+            "emotion_intensity": 0.74,
+            "kinetic_cue": "fade_rise",
+        },
+        {
+            "lyric": "Woh train ab bhi chhoot jaati hai",
+            "english_meaning": "A missed moment still echoes in memory.",
+            "metaphor_concept": "An empty velvet window seat on a night train passing blurred golden bridge cables.",
+            "image_prompt": "empty vintage train seat by a rain-streaked window with blurred golden bridge lights outside, warm film grain, cinematic loneliness, no text, no watermark",
+            "emotion_intensity": 0.86,
+            "kinetic_cue": "pop_scale",
+        },
+        {
+            "lyric": "Dhoop dhal gayi, aas baaki hai",
+            "english_meaning": "Daylight fades while quiet hope refuses to leave.",
+            "metaphor_concept": "Thin tea steam rising beside a lone silhouetted bird perched on a twilight rooftop parapet.",
+            "image_prompt": "delicate curls of steam rising beside a rooftop stone parapet at sunset with distant golden haze, calm nostalgia, analog film frame, no text, no watermark",
+            "emotion_intensity": 0.77,
+            "kinetic_cue": "fade_rise",
+        },
+        {
+            "lyric": "Samundar ke paar ek roshni hai",
+            "english_meaning": "A steady distant light holding watch across the dark.",
+            "metaphor_concept": "A pale lighthouse beam slicing across silver harbor mist and calm night water.",
+            "image_prompt": "distant lighthouse light beam cutting diagonally through soft silver sea mist over dark calm water, archival fine art atmosphere, no text, no watermark",
+            "emotion_intensity": 0.90,
+            "kinetic_cue": "pop_scale",
+        },
     ]
 
     if hook_duration < 8.5:
         base_phrases = base_phrases[:3]
     elif hook_duration < 10.5:
         base_phrases = base_phrases[:4]
-    elif hook_duration >= 16.5:
-        base_phrases.append(
-            {
-                "lyric": "Phir se chal pade bina kahe",
-                "english_meaning": "Walking forward gently even with things left unsaid.",
-                "metaphor_concept": "Wet footsteps stretching down an empty midnight footpath fading into silver mist.",
-                "image_prompt": "empty wet city footpath after rain illuminated by a distant pale streetlamp vanishing into mist, quiet resolve, cinematic film frame, no text, no watermark",
-                "emotion_intensity": 0.72,
-                "kinetic_cue": "fade_rise",
-            }
-        )
+    elif hook_duration < 16.5:
+        base_phrases = base_phrases[:5]
+    elif hook_duration < 22.0:
+        base_phrases = base_phrases[:6]
+    elif hook_duration < 35.0:
+        base_phrases = base_phrases[:10]
+    else:
+        base_phrases = base_phrases[:14]
 
     return {
         "language": lang,
@@ -238,7 +311,7 @@ def run(
         '  "language": "...",\n'
         '  "script_mode": "romanized | native",\n'
         '  "script_font_hint": "" or "Noto Sans Devanagari | Noto Sans Tamil | ...",\n'
-        '  "emotional_arc": "concise progression across the 5-6 shots",\n'
+        '  "emotional_arc": "concise progression across the planned shots",\n'
         '  "phrases": [\n'
         "    {\n"
         '      "start_sec": 0.0,\n'

@@ -77,13 +77,17 @@ def _deterministic_checks(
         agent_feedback["metaphor_analyst"] = (
             f"Remove literal clichés ({sorted(set(cliche_hits))}) and replace with grounded human-relatable cinema objects/moments."
         )
-    hook_duration = float(track_info.get("hook_duration_sec") or 12.0)
+    hook_duration = float(track_info.get("hook_duration_sec") or 43.6)
     if hook_duration < 8.5:
         min_phrases, max_phrases = 3, 4
     elif hook_duration < 12.0:
         min_phrases, max_phrases = 4, 5
-    else:
+    elif hook_duration < 22.0:
         min_phrases, max_phrases = 5, 6
+    elif hook_duration < 35.0:
+        min_phrases, max_phrases = 8, 12
+    else:
+        min_phrases, max_phrases = 12, 18
     if not (min_phrases <= len(phrases) <= max_phrases):
         hard_failures.append(f"Expected {min_phrases}–{max_phrases} lyric phrases for {hook_duration:.1f}s hook, got {len(phrases)}.")
         metaphor_score -= 1.8
@@ -1430,8 +1434,8 @@ def run_vision_critic(
 
     cross_sec = float(props.get("crossDissolveSec") or 0.0)
     scenes = props.get("scenes") or []
-    if cross_sec <= 0.0 or len(scenes) < 2:
-        hard_failures.append(f"Missing smooth cross-dissolve transitions ({cross_sec}s across {len(scenes)} scene(s)).")
+    if len(scenes) < 2 or (cross_sec <= 0.0 and len(scenes) < 6):
+        hard_failures.append(f"Missing smooth transitions/hard cuts ({cross_sec}s across {len(scenes)} scene(s)).")
         penalties.append("TRANSITION_PENALTY (-1.0)")
         config_patch["cross_dissolve_sec"] = 0.65
 

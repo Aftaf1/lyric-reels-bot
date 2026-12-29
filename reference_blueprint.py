@@ -42,7 +42,7 @@ DEFAULT_BLUEPRINT_DIFF_PATH = Path("output/blueprint_diff.json")
 
 SAMPLE_W = 160
 SAMPLE_H = 284
-MAX_ANALYSIS_SEC = 25.0
+MAX_ANALYSIS_SEC = 50.0
 SCENE_THRESHOLD = 0.28
 MIN_CUT_GAP_SEC = 0.35
 
@@ -245,6 +245,60 @@ def _detect_cuts_from_frames(frames: np.ndarray, sample_fps: float, max_sec: flo
     return _dedup_cut_times(peaks, max_sec)
 
 
+def _lift_hex_min_luma(hex_color: str, min_luma: float, sat_boost: float = 1.24) -> str:
+    """Lift a dark color toward min_luma while preserving hue direction for readable editorial contrast."""
+    r, g, b = [float(v) for v in parse_hex_color(hex_color)]
+    cur = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    if cur >= min_luma:
+        return _rgb_to_hex((r, g, b))
+    # Preserve chromatic ratios while pushing away from pure black so hue stays faithful.
+    mean_rgb = (r + g + b) / 3.0
+    r = mean_rgb + (r - mean_rgb) * sat_boost
+    g = mean_rgb + (g - mean_rgb) * sat_boost
+    b = mean_rgb + (b - mean_rgb) * sat_boost
+    r, g, b = max(0.0, r), max(0.0, g), max(0.0, b)
+    cur2 = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    if cur2 < 0.03:
+        # Neutral charcoal with no hue: lift warmly toward antique parchment-gold.
+        return _rgb_to_hex((int(min_luma * 255 * 1.12), int(min_luma * 255 * 0.96), int(min_luma * 255 * 0.74)))
+    gain = min_luma / max(cur2, 1e-4)
+    return _rgb_to_hex((min(255, int(round(r * gain))), min(255, int(round(g * gain))), min(255, int(round(b * gain)))))
+
+
+def _map_palette_slots(rgb_candidates: list[tuple[tuple[int, int, int], float]]) -> dict[str, str]:
+    """Map quantized RGB clusters to bg/primary/secondary/text/accent without crushing dark refs to black."""
+    by_lum = sorted(rgb_candidates, key=lambda item: _rel_luminance(item[0]))
+    bg_hex = _rgb_to_hex(by_lum[0][0])
+    bg_is_dark = _rel_luminance(parse_hex_color(bg_hex)) < 0.35
+
+    brightest_hex = _rgb_to_hex(by_lum[-1][0])
+    text_hex = brightest_hex if _contrast_ratio(bg_hex, brightest_hex) >= 4.5 else "#F8F3EA"
+    if _rel_luminance(parse_hex_color(bg_hex)) > 0.72 and _contrast_ratio(bg_hex, "#141216") >= 4.5:
+        text_hex = "#141216"
+
+    # Prefer saturated colors that are actually visible against dark backgrounds before falling back to lifting.
+    visible_pool = [item for item in rgb_candidates if _rel_luminance(item[0]) >= (0.18 if bg_is_dark else 0.0)]
+    rank_pool = visible_pool if visible_pool else rgb_candidates
+    by_sat = sorted(rank_pool, key=lambda item: _saturation(item[0]) * 0.75 + _rel_luminance(item[0]) * 0.25, reverse=True)
+    primary_hex = _rgb_to_hex(by_sat[0][0])
+    secondary_hex = _rgb_to_hex(by_sat[1][0]) if len(by_sat) > 1 else _rgb_to_hex(by_lum[min(1, len(by_lum) - 1)][0])
+    accent_hex = _rgb_to_hex(by_sat[0][0])
+
+    if bg_is_dark:
+        primary_hex = _lift_hex_min_luma(primary_hex, 0.44, sat_boost=1.28)
+        secondary_hex = _lift_hex_min_luma(secondary_hex, 0.30, sat_boost=1.18)
+        accent_hex = _lift_hex_min_luma(accent_hex, 0.50, sat_boost=1.32)
+        if _contrast_ratio(bg_hex, text_hex) < 4.5:
+            text_hex = "#F8F3EA"
+    return {
+        "bg": bg_hex,
+        "primary": primary_hex,
+        "secondary": secondary_hex,
+        "text": text_hex,
+        "accent": accent_hex,
+    }
+
+
 def _extract_dominant_palette(frames: np.ndarray, sample_fps: float) -> dict[str, Any]:
     """Extract top exact hex colors, contrast-safe mapped palette, and per-second luminance/contrast curves."""
     if len(frames) == 0:
@@ -294,22 +348,7 @@ def _extract_dominant_palette(frames: np.ndarray, sample_fps: float) -> dict[str
         rgb_candidates = [((13, 11, 14), 0.5), ((184, 148, 74), 0.25), ((248, 243, 234), 0.25)]
         hex_entries = [{"hex": _rgb_to_hex(r), "share": s} for r, s in rgb_candidates]
 
-    # Map measured colors cleanly into renderer slots while preserving readable contrast
-    by_lum = sorted(rgb_candidates, key=lambda item: _rel_luminance(item[0]))
-    bg_hex = _rgb_to_hex(by_lum[0][0])
-    brightest_hex = _rgb_to_hex(by_lum[-1][0])
-    text_hex = brightest_hex if _contrast_ratio(bg_hex, brightest_hex) >= 4.5 else "#F8F3EA"
-    if _rel_luminance(parse_hex_color(bg_hex)) > 0.72 and _contrast_ratio(bg_hex, "#141216") >= 4.5:
-        text_hex = "#141216"
-
-    by_sat = sorted(rgb_candidates, key=lambda item: _saturation(item[0]), reverse=True)
-    primary_hex = _rgb_to_hex(by_sat[0][0])
-    secondary_hex = _rgb_to_hex(by_sat[1][0]) if len(by_sat) > 1 else primary_hex
-    accent_hex = _rgb_to_hex(by_sat[0][0])
-    # Slightly brighten accent if it blends into a dark background
-    if _rel_luminance(parse_hex_color(bg_hex)) < 0.35 and _rel_luminance(parse_hex_color(accent_hex)) < 0.42:
-        ar, ag, ab = parse_hex_color(accent_hex)
-        accent_hex = _rgb_to_hex((min(255, int(ar * 1.38 + 38)), min(255, int(ag * 1.38 + 34)), min(255, int(ab * 1.38 + 26))))
+    mapped_palette = _map_palette_slots(rgb_candidates)
 
     # Per-second luminance & RMS contrast curves
     gray = 0.2126 * frames[:, :, :, 0].astype(np.float32) + 0.7152 * frames[:, :, :, 1].astype(np.float32) + 0.0722 * frames[:, :, :, 2].astype(np.float32)
@@ -331,13 +370,7 @@ def _extract_dominant_palette(frames: np.ndarray, sample_fps: float) -> dict[str
 
     return {
         "hex_colors": hex_entries,
-        "mapped_palette": {
-            "bg": bg_hex,
-            "primary": primary_hex,
-            "secondary": secondary_hex,
-            "text": text_hex,
-            "accent": accent_hex,
-        },
+        "mapped_palette": mapped_palette,
         "luminance_curve": luma_curve,
         "contrast_curve": contrast_curve,
         "avg_luminance": round(float(np.mean(per_frame_luma)), 3),

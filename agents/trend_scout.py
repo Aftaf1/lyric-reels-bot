@@ -2,9 +2,10 @@
 
 Selects a trending India or Global track (Hindi, English, Punjabi, Tamil, indie, etc.)
 that has not been used in `history.json`, chooses the optimal trending Reels duration
-per track from short-form retention signals (defaulting to the 7–15s sweet spot for
-lyric hooks and seamless loops, extending only if the lyric payoff requires it),
-locates the YouTube track, and extracts the exact hook WAV using `yt-dlp` + FFmpeg.
+strictly inside the **40–50s** target window (~45s default),
+restricts selection to viral/trending vocal tracks (rejecting obscure/non-viral or
+instrumental tracks), locates the track, and extracts the highest vocal-energy slice
+using `yt-dlp` + FFmpeg.
 
 STRICT RULES:
   - Never falls back to synthetic audio. Raises RuntimeError if download fails.
@@ -30,23 +31,46 @@ from utils.posted_history import (
     posted_avoid_keys,
 )
 
-SWEET_SPOT_MIN_TOTAL_SEC = 7.0
-SWEET_SPOT_MAX_TOTAL_SEC = 15.0
-EXTENDED_MAX_TOTAL_SEC = 22.0
+TARGET_MIN_TOTAL_SEC = 40.0
+TARGET_MAX_TOTAL_SEC = 50.0
+DEFAULT_TARGET_TOTAL_SEC = 45.0
+SWEET_SPOT_MIN_TOTAL_SEC = TARGET_MIN_TOTAL_SEC
+SWEET_SPOT_MAX_TOTAL_SEC = TARGET_MAX_TOTAL_SEC
+EXTENDED_MAX_TOTAL_SEC = TARGET_MAX_TOTAL_SEC
 DEFAULT_OUTRO_DURATION_SEC = 1.4
-MIN_HOOK_DURATION_SEC = 5.6
-MAX_OVERRIDE_HOOK_SEC = 25.0
+MIN_HOOK_DURATION_SEC = 38.0
+MAX_OVERRIDE_HOOK_SEC = 49.0
+MIN_VIRAL_SCORE = 7.5
+
+_INSTRUMENTAL_KEYWORDS = (
+    "instrumental",
+    "karaoke",
+    "bgm",
+    "lofi beat",
+    "type beat",
+    "no vocals",
+    "piano cover",
+    "guitar cover",
+    "flute cover",
+    "ringtone",
+    "beat only",
+    "minus one",
+    "8d audio instrumental",
+)
 
 CURATED_TRENDING_POOL = [
     {
-        "title": "Husn",
+        "title": "Jo Tum Mere Ho",
         "artist": "Anuv Jain",
         "language": "Hindi",
         "region": "India",
-        "mood_hint": "longing heartbreak acoustic indie",
+        "mood_hint": "vulnerable quiet rain nostalgia",
         "energy_level": "moody",
-        "search_query": "Husn Anuv Jain official audio",
-        "hook_lyrics_hint": "Dekho dekho kaisi baatein yahan ki, saath reh ke bhi dooriyaan",
+        "viral_score": 9.6,
+        "trending_velocity": "explosive",
+        "is_instrumental": False,
+        "search_query": "Jo Tum Mere Ho Anuv Jain official audio",
+        "hook_lyrics_hint": "Jo tum mere ho toh main kuch nahi maangoon",
     },
     {
         "title": "Jhol",
@@ -55,18 +79,11 @@ CURATED_TRENDING_POOL = [
         "region": "India/South Asia",
         "mood_hint": "warm soulful late night romance",
         "energy_level": "moody",
+        "viral_score": 9.5,
+        "trending_velocity": "explosive",
+        "is_instrumental": False,
         "search_query": "Jhol Maanu Annural Khalid Coke Studio audio",
         "hook_lyrics_hint": "Chann vekheya te yaad teri aayi",
-    },
-    {
-        "title": "Aasa Kooda",
-        "artist": "Sai Abhyankkar",
-        "language": "Tamil",
-        "region": "India",
-        "mood_hint": "bright upbeat indie viral groove",
-        "energy_level": "upbeat",
-        "search_query": "Aasa Kooda Sai Abhyankkar audio",
-        "hook_lyrics_hint": "Aasa kooda vechen un mela",
     },
     {
         "title": "Birds of a Feather",
@@ -75,8 +92,24 @@ CURATED_TRENDING_POOL = [
         "region": "Global",
         "mood_hint": "bittersweet warm devotion nostalgic pop",
         "energy_level": "mid",
+        "viral_score": 9.5,
+        "trending_velocity": "explosive",
+        "is_instrumental": False,
         "search_query": "Birds of a Feather Billie Eilish official audio",
         "hook_lyrics_hint": "Birds of a feather we should stick together",
+    },
+    {
+        "title": "Husn",
+        "artist": "Anuv Jain",
+        "language": "Hindi",
+        "region": "India",
+        "mood_hint": "longing heartbreak acoustic indie",
+        "energy_level": "moody",
+        "viral_score": 9.3,
+        "trending_velocity": "evergreen_viral",
+        "is_instrumental": False,
+        "search_query": "Husn Anuv Jain official audio",
+        "hook_lyrics_hint": "Dekho dekho kaisi baatein yahan ki, saath reh ke bhi dooriyaan",
     },
     {
         "title": "Tauba Tauba",
@@ -85,18 +118,11 @@ CURATED_TRENDING_POOL = [
         "region": "India/Global",
         "mood_hint": "high energy confident night drive anthem",
         "energy_level": "upbeat",
+        "viral_score": 9.2,
+        "trending_velocity": "explosive",
+        "is_instrumental": False,
         "search_query": "Tauba Tauba Karan Aujla official audio",
         "hook_lyrics_hint": "Husn tera tauba tauba",
-    },
-    {
-        "title": "Jo Tum Mere Ho",
-        "artist": "Anuv Jain",
-        "language": "Hindi",
-        "region": "India",
-        "mood_hint": "vulnerable quiet rain nostalgia",
-        "energy_level": "moody",
-        "search_query": "Jo Tum Mere Ho Anuv Jain official audio",
-        "hook_lyrics_hint": "Jo tum mere ho toh main kuch nahi maangoon",
     },
     {
         "title": "Sailor Song",
@@ -105,8 +131,24 @@ CURATED_TRENDING_POOL = [
         "region": "Global",
         "mood_hint": "raw aching midnight indie folk",
         "energy_level": "moody",
+        "viral_score": 9.1,
+        "trending_velocity": "rising",
+        "is_instrumental": False,
         "search_query": "Sailor Song Gigi Perez official audio",
         "hook_lyrics_hint": "I saw her in the rightest way",
+    },
+    {
+        "title": "Aasa Kooda",
+        "artist": "Sai Abhyankkar",
+        "language": "Tamil",
+        "region": "India",
+        "mood_hint": "bright upbeat indie viral groove",
+        "energy_level": "upbeat",
+        "viral_score": 9.0,
+        "trending_velocity": "rising",
+        "is_instrumental": False,
+        "search_query": "Aasa Kooda Sai Abhyankkar audio",
+        "hook_lyrics_hint": "Aasa kooda vechen un mela",
     },
     {
         "title": "Choo Lo",
@@ -115,6 +157,9 @@ CURATED_TRENDING_POOL = [
         "region": "India",
         "mood_hint": "aching nostalgic indie rock catharsis",
         "energy_level": "mid",
+        "viral_score": 8.9,
+        "trending_velocity": "evergreen_viral",
+        "is_instrumental": False,
         "search_query": "Choo Lo The Local Train official audio",
         "hook_lyrics_hint": "Khada hoon aaj bhi wahin",
     },
@@ -133,6 +178,41 @@ def _used_song_keys(history: dict) -> set[str]:
         elif entry.get("song_title") or entry.get("artist"):
             keys.add(_song_key(str(entry.get("song_title", "")), str(entry.get("artist", ""))))
     return keys
+
+
+_VELOCITY_RANK = {"explosive": 3, "rising": 2, "evergreen_viral": 1}
+
+
+def _is_viral_non_instrumental_candidate(candidate: dict[str, Any]) -> tuple[bool, str]:
+    """Reject obscure/non-viral tracks and instrumentals/BGM/type-beats."""
+    if not isinstance(candidate, dict) or not str(candidate.get("title") or "").strip():
+        return False, "missing title"
+    if candidate.get("is_instrumental") is True:
+        return False, "flagged as instrumental"
+    blob = " ".join(
+        str(candidate.get(k) or "")
+        for k in ("title", "artist", "search_query", "mood_hint", "hook_lyrics_hint")
+    ).lower()
+    for term in _INSTRUMENTAL_KEYWORDS:
+        if term in blob:
+            return False, f"instrumental keyword '{term}'"
+    raw_vs = candidate.get("viral_score")
+    if raw_vs is not None and str(raw_vs).strip() != "":
+        try:
+            if float(raw_vs) < MIN_VIRAL_SCORE:
+                return False, f"viral_score {float(raw_vs):.1f} < {MIN_VIRAL_SCORE:.1f}"
+        except (TypeError, ValueError):
+            pass
+    return True, "ok"
+
+
+def _viral_sort_key(candidate: dict[str, Any]) -> tuple[float, int]:
+    try:
+        vs = float(candidate.get("viral_score") or 0.0)
+    except (TypeError, ValueError):
+        vs = 0.0
+    vel = _VELOCITY_RANK.get(str(candidate.get("trending_velocity") or "").strip().lower(), 0)
+    return (vs, vel)
 
 
 def _pick_candidates(
@@ -155,6 +235,9 @@ def _pick_candidates(
             "region": "Custom",
             "mood_hint": os.getenv("THEME", "emotional viral lyric hook").strip(),
             "energy_level": os.getenv("ENERGY_LEVEL", "mid").strip() or "mid",
+            "viral_score": 10.0,
+            "trending_velocity": "explosive",
+            "is_instrumental": False,
             "search_query": song_query_override or f"{title} {artist} official audio",
             "direct_url": song_url_override,
             "hook_lyrics_hint": os.getenv("LYRICS_TEXT", "").strip(),
@@ -169,11 +252,10 @@ def _pick_candidates(
     if gemini_api_key:
         prompt = (
             "You are a music trend scout for @lyrisongs, a viral Instagram lyric Reels account.\n"
-            "Recommend 3 currently popular or evergreen-viral India or Global songs suitable for high-retention lyric Reels.\n"
-            "Mix languages across picks (Hindi, English, Punjabi, Tamil, indie, etc.) with emotionally gripping hooks.\n"
-            "For EACH track, choose the optimal trending Reels total duration from short-form retention signals:\n"
-            "- Default strictly to the 7–15s sweet spot for punchy lyric hooks and seamless replay loops.\n"
-            "- Extend beyond 15s (up to 22s max) ONLY if the lyric payoff genuinely requires the extra buildup/resolution.\n"
+            "Recommend 5 currently VIRAL or massively trending India or Global VOCAL songs (strictly NO obscure tracks, NO instrumentals, NO BGM, NO karaoke/type-beats, NO long instrumental intros/outros).\n"
+            "Prioritize tracks with explosive current Instagram Reels / Shorts velocity and unmistakable, memorable sung lyrics.\n"
+            "Rank candidates by viral velocity and emotional lyric hook impact across Hindi, Punjabi, English, Tamil, indie, etc.\n"
+            "For EACH track, choose a target total Reels duration strictly inside 40–50 seconds (~45s default) so the full chorus/emotional arc plays cleanly.\n"
             f"Do NOT repeat any of these previously used songs: {avoid_list}\n"
             "Return ONLY valid JSON:\n"
             "{\n"
@@ -185,12 +267,15 @@ def _pick_candidates(
             '      "region": "India | Global",\n'
             '      "mood_hint": "short mood tags",\n'
             '      "energy_level": "moody | mid | upbeat",\n'
-            '      "search_query": "exact YouTube search query for official audio",\n'
+            '      "viral_score": 9.3,\n'
+            '      "trending_velocity": "explosive | rising | evergreen_viral",\n'
+            '      "is_instrumental": false,\n'
+            '      "search_query": "exact YouTube search query for official vocal audio",\n'
             '      "hook_lyrics_hint": "brief hint of the most viral chorus phrase (romanized if non-English)",\n'
             '      "approx_hook_start_sec": 45,\n'
-            '      "recommended_duration_sec": 12.5,\n'
+            '      "recommended_duration_sec": 45.0,\n'
             '      "payoff_requires_extension": false,\n'
-            '      "duration_rationale": "why this total Reel length maximizes completion and looping"\n'
+            '      "duration_rationale": "why this 40–50s viral vocal arc holds retention"\n'
             "    }\n"
             "  ]\n"
             "}"
@@ -201,7 +286,9 @@ def _pick_candidates(
                 raw_cands = data.get("candidates") or []
                 filtered = []
                 for c in raw_cands:
-                    if not isinstance(c, dict) or not c.get("title"):
+                    ok_viral, viral_reason = _is_viral_non_instrumental_candidate(c)
+                    if not ok_viral:
+                        print(f"[trend_scout] Rejected candidate '{c.get('title') if isinstance(c, dict) else c}': {viral_reason}.")
                         continue
                     key = _song_key(str(c.get("title", "")), str(c.get("artist", "")))
                     if key in used_keys:
@@ -213,22 +300,32 @@ def _pick_candidates(
                     c.setdefault("search_query", f"{c['title']} {c.get('artist', '')} official audio")
                     filtered.append(c)
                 if filtered:
-                    print(f"[trend_scout] Selected {len(filtered)} fresh song candidates via Gemini ({model}, search={enable_search}).")
+                    filtered.sort(key=_viral_sort_key, reverse=True)
+                    print(
+                        f"[trend_scout] Selected {len(filtered)} viral vocal candidates via Gemini ({model}, search={enable_search}); "
+                        f"top='{filtered[0].get('title')}' (viral_score={filtered[0].get('viral_score')})."
+                    )
                     return filtered
             except Exception as exc:  # noqa: BLE001
                 print(f"[trend_scout] Gemini candidate discovery failed (search={enable_search}): {exc}")
 
-    # Deterministic fallback selection pool (audio itself MUST still download from YouTube!)
+    # Deterministic fallback selection pool ranked strictly by viral velocity (audio itself MUST still download!)
     fresh_pool = [
         c
-        for c in CURATED_TRENDING_POOL
-        if _song_key(c["title"], c["artist"]) not in used_keys and not is_already_posted(c, posted_data)[0]
+        for c in sorted(CURATED_TRENDING_POOL, key=_viral_sort_key, reverse=True)
+        if _is_viral_non_instrumental_candidate(c)[0]
+        and _song_key(c["title"], c["artist"]) not in used_keys
+        and not is_already_posted(c, posted_data)[0]
     ]
     if not fresh_pool:
-        fresh_pool = [c for c in CURATED_TRENDING_POOL if not is_already_posted(c, posted_data)[0]]
+        fresh_pool = [
+            c
+            for c in sorted(CURATED_TRENDING_POOL, key=_viral_sort_key, reverse=True)
+            if _is_viral_non_instrumental_candidate(c)[0] and not is_already_posted(c, posted_data)[0]
+        ]
     if not fresh_pool:
         raise RuntimeError("All curated candidate tracks are already present in data/posted_history.json.")
-    print("[trend_scout] Using curated trending candidate list (will download real audio via yt-dlp).")
+    print("[trend_scout] Using viral-ranked curated candidate list (will download real audio via yt-dlp).")
     return fresh_pool[:5]
 
 
@@ -440,16 +537,16 @@ def _download_track(candidate: dict, yt_cookies: str, tmp_dir: Path, idx: int) -
 
 
 def _find_best_hook_start(audio_path: Path, full_duration: float, hook_duration: float, approx_start: Optional[float] = None) -> float:
-    """Locate the highest-energy chorus/hook window matching hook_duration (skipping intro/outro tails)."""
+    """Locate the highest vocal-energy chorus/hook window matching hook_duration (skipping intros/outros & bass-only drops)."""
     if full_duration <= hook_duration + 2.0:
         return 0.0
 
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
-        return max(0.0, min(full_duration - hook_duration, approx_start or full_duration * 0.28))
+        return max(0.0, min(full_duration - hook_duration, approx_start or full_duration * 0.24))
 
     try:
-        # Decode mono 8kHz float PCM quickly via FFmpeg for RMS energy envelope analysis
+        # Decode mono 8kHz float PCM quickly via FFmpeg for vocal-band (300–3400 Hz) + RMS modulation analysis
         cmd = [
             ffmpeg_bin,
             "-nostats",
@@ -477,30 +574,49 @@ def _find_best_hook_start(audio_path: Path, full_duration: float, hook_duration:
         trimmed = samples[: n_hops * hop].reshape(n_hops, hop)
         rms = np.sqrt(np.mean(trimmed**2, axis=1) + 1e-12)
 
+        # Measure energy specifically inside human vocal formant range (300–3400 Hz)
+        window_fn = np.hanning(hop).astype(np.float32)
+        spec = np.abs(np.fft.rfft(trimmed * window_fn, axis=1)) ** 2
+        freqs = np.fft.rfftfreq(hop, d=1.0 / sr)
+        vocal_mask = (freqs >= 300.0) & (freqs <= 3400.0)
+        vocal_e = np.sqrt(np.mean(spec[:, vocal_mask], axis=1) + 1e-12)
+        total_e = np.sqrt(np.mean(spec, axis=1) + 1e-12)
+        vocal_ratio = np.clip(vocal_e / np.maximum(total_e, 1e-6), 0.0, 2.0)
+
+        # Combined per-hop score favors sustained vocal band energy over bass-heavy instrumental pads
+        hop_score = vocal_e * (0.55 + 0.45 * np.minimum(1.5, vocal_ratio)) + 0.25 * rms
+
         win_hops = int(round(hook_duration * 2))
-        if win_hops >= len(rms):
+        if win_hops >= len(hop_score):
             return 0.0
 
-        csum = np.concatenate(([0.0], np.cumsum(rms)))
-        window_energy = (csum[win_hops:] - csum[:-win_hops]) / win_hops
+        csum = np.concatenate(([0.0], np.cumsum(hop_score)))
+        win_mean = (csum[win_hops:] - csum[:-win_hops]) / win_hops
+        # Syllable modulation variance (sung vocals fluctuate faster than sustained drone/pads)
+        csum_v = np.concatenate(([0.0], np.cumsum(vocal_e)))
+        csum_v2 = np.concatenate(([0.0], np.cumsum(vocal_e**2)))
+        v_mean = (csum_v[win_hops:] - csum_v[:-win_hops]) / win_hops
+        v_var = np.maximum(0.0, (csum_v2[win_hops:] - csum_v2[:-win_hops]) / win_hops - v_mean**2)
+        v_std = np.sqrt(v_var)
+        window_energy = win_mean * (1.0 + 0.35 * np.minimum(1.2, v_std / np.maximum(v_mean, 1e-5)))
 
-        # Restrict to middle body of track (avoid cold intros and fade-out outros)
-        min_idx = max(0, int(len(rms) * 0.14))
-        max_idx = max(min_idx + 1, min(len(window_energy), int(len(rms) * 0.78)))
+        # Restrict to song body (skip cold intros and fade-out outros when track length allows)
+        min_idx = min(max(0, len(window_energy) - 1), max(0, int(len(rms) * 0.12)))
+        max_idx = max(min_idx + 1, min(len(window_energy), int(len(rms) * 0.85)))
         scores = window_energy[min_idx:max_idx].copy()
 
         # Softly bias toward Gemini's estimated hook timestamp when provided
         if approx_start is not None and 5.0 < approx_start < total_sec - hook_duration:
-            centers = (np.arange(min_idx, max_idx) * 0.5)
-            gauss_bias = 1.0 + 0.22 * np.exp(-((centers - approx_start) / 28.0) ** 2)
+            centers = np.arange(min_idx, max_idx) * 0.5
+            gauss_bias = 1.0 + 0.20 * np.exp(-((centers - approx_start) / 30.0) ** 2)
             scores = scores * gauss_bias
 
         best_idx = min_idx + int(np.argmax(scores))
         start_sec = best_idx * 0.5
         return round(clamp(start_sec, 0.0, max(0.0, total_sec - hook_duration)), 2)
     except Exception as exc:  # noqa: BLE001
-        print(f"[trend_scout] Energy peak scan failed ({exc}); using approx start.")
-        return round(clamp(approx_start or full_duration * 0.28, 0.0, max(0.0, full_duration - hook_duration)), 2)
+        print(f"[trend_scout] Vocal energy peak scan failed ({exc}); using approx start.")
+        return round(clamp(approx_start or full_duration * 0.24, 0.0, max(0.0, full_duration - hook_duration)), 2)
 
 
 def _extract_hook_wav(full_audio: Path, start_sec: float, duration_sec: float, out_wav: Path) -> None:
@@ -540,54 +656,47 @@ def _choose_optimal_reel_duration(
     outro_sec: float = DEFAULT_OUTRO_DURATION_SEC,
     env_override: str = "",
 ) -> dict[str, Any]:
-    """Choose optimal trending Reels duration per track from short-form retention signals.
+    """Choose optimal trending Reels duration strictly inside [40.0, 50.0]s (~45.0s default).
 
-    Strictly ignores Google Drive reference video total durations.
-    Default sweet spot: 7–15s total Reel (hook + outro) for completion & seamless loops.
-    Extends up to 22s total ONLY when the lyric payoff genuinely requires it.
+    Overrides older 7–15s caps and strictly ignores Google Drive reference total durations.
     """
     outro = clamp(float(outro_sec or DEFAULT_OUTRO_DURATION_SEC), 1.0, 2.4)
     raw_override = str(env_override or "").strip()
     if raw_override:
-        hook_sec = round(clamp(float(raw_override), MIN_HOOK_DURATION_SEC, MAX_OVERRIDE_HOOK_SEC), 2)
+        hook_sec = round(clamp(float(raw_override), 5.6, MAX_OVERRIDE_HOOK_SEC), 2)
         total_sec = round(hook_sec + outro, 2)
         return {
             "target_total_duration_sec": total_sec,
             "hook_duration_sec": hook_sec,
             "outro_duration_sec": round(outro, 2),
-            "payoff_requires_extension": total_sec > SWEET_SPOT_MAX_TOTAL_SEC,
+            "payoff_requires_extension": total_sec > TARGET_MAX_TOTAL_SEC,
             "duration_rationale": "Explicit HOOK_DURATION_SEC override.",
             "duration_source": "env_override",
         }
 
-    # 1. Use Gemini retention recommendation when provided with the candidate.
+    # 1. Use Gemini retention recommendation when provided, strictly clamped inside [40.0, 50.0]s total.
     raw_rec = candidate.get("recommended_duration_sec")
     if raw_rec is not None and str(raw_rec).strip() != "":
         try:
             rec_total = float(raw_rec)
-            extended_req = bool(candidate.get("payoff_requires_extension"))
-            max_cap = EXTENDED_MAX_TOTAL_SEC if extended_req else SWEET_SPOT_MAX_TOTAL_SEC
-            total_sec = round(clamp(rec_total, SWEET_SPOT_MIN_TOTAL_SEC, max_cap), 2)
-            hook_sec = round(max(MIN_HOOK_DURATION_SEC, total_sec - outro), 2)
+            total_sec = round(clamp(rec_total, TARGET_MIN_TOTAL_SEC, TARGET_MAX_TOTAL_SEC), 2)
+            hook_sec = round(clamp(total_sec - outro, MIN_HOOK_DURATION_SEC, TARGET_MAX_TOTAL_SEC - outro), 2)
+            final_total = round(hook_sec + outro, 2)
             rationale = str(candidate.get("duration_rationale") or "").strip()
-            if not rationale:
-                rationale = (
-                    "Extended slightly for emotional lyric payoff."
-                    if extended_req and total_sec > SWEET_SPOT_MAX_TOTAL_SEC
-                    else "Sized inside 7–15s retention sweet spot for completion and seamless looping."
-                )
+            if not rationale or rec_total < TARGET_MIN_TOTAL_SEC or rec_total > TARGET_MAX_TOTAL_SEC:
+                rationale = f"Clamped strictly to the {TARGET_MIN_TOTAL_SEC:.0f}–{TARGET_MAX_TOTAL_SEC:.0f}s viral Reel target window ({final_total:.1f}s total)."
             return {
-                "target_total_duration_sec": round(hook_sec + outro, 2),
+                "target_total_duration_sec": final_total,
                 "hook_duration_sec": hook_sec,
                 "outro_duration_sec": round(outro, 2),
-                "payoff_requires_extension": bool(extended_req and (hook_sec + outro) > SWEET_SPOT_MAX_TOTAL_SEC),
+                "payoff_requires_extension": False,
                 "duration_rationale": rationale,
                 "duration_source": "gemini_retention_plan",
             }
         except (TypeError, ValueError):
             pass
 
-    # 2. Deterministic retention heuristic (when Gemini is unavailable or candidate is an override).
+    # 2. Deterministic heuristic strictly inside [40.0, 50.0]s (~45.0s default).
     energy = str(candidate.get("energy_level") or "mid").strip().lower()
     mood = str(candidate.get("mood_hint") or "").strip().lower()
     hint = str(candidate.get("hook_lyrics_hint") or "").strip()
@@ -599,29 +708,25 @@ def _choose_optimal_reel_duration(
     )
 
     if word_count >= 18 and len(clauses) >= 3 and slow_story:
-        total_sec = 17.0
-        extended = True
-        rationale = f"Extended to {total_sec:.1f}s because the {word_count}-word multi-line lyric needs room for its payoff."
-    elif energy == "upbeat" or (word_count > 0 and word_count <= 7):
-        total_sec = 10.5
-        extended = False
-        rationale = "Tight 10.5s punchy hook optimized for high completion and seamless replay loop."
+        total_sec = 47.5
+        rationale = f"Full 47.5s narrative vocal arc inside the 40–50s target window for the {word_count}-word lyric payoff."
+    elif energy == "upbeat":
+        total_sec = 42.5
+        rationale = "Energetic 42.5s viral chorus cut inside the 40–50s target window with brisk scene pacing."
     elif slow_story:
-        total_sec = 14.2
-        extended = False
-        rationale = "Atmospheric 14.2s hook stays inside the 7–15s sweet spot while letting the emotional phrase breathe."
+        total_sec = 46.0
+        rationale = "Atmospheric 46.0s vocal arc inside the 40–50s target window (~45s default) for emotional build."
     else:
-        total_sec = 12.6
-        extended = False
-        rationale = "Balanced 12.6s hook inside the 7–15s retention sweet spot for lyric clarity and looping."
+        total_sec = DEFAULT_TARGET_TOTAL_SEC
+        rationale = "Default 45.0s viral Reel target inside the 40–50s window for full chorus delivery."
 
-    total_sec = clamp(total_sec, SWEET_SPOT_MIN_TOTAL_SEC, EXTENDED_MAX_TOTAL_SEC if extended else SWEET_SPOT_MAX_TOTAL_SEC)
-    hook_sec = round(max(MIN_HOOK_DURATION_SEC, total_sec - outro), 2)
+    total_sec = clamp(total_sec, TARGET_MIN_TOTAL_SEC, TARGET_MAX_TOTAL_SEC)
+    hook_sec = round(clamp(total_sec - outro, MIN_HOOK_DURATION_SEC, TARGET_MAX_TOTAL_SEC - outro), 2)
     return {
         "target_total_duration_sec": round(hook_sec + outro, 2),
         "hook_duration_sec": hook_sec,
         "outro_duration_sec": round(outro, 2),
-        "payoff_requires_extension": extended,
+        "payoff_requires_extension": False,
         "duration_rationale": rationale,
         "duration_source": "retention_heuristic",
     }
@@ -635,7 +740,7 @@ def run(
     posted_history_path: Path = DEFAULT_POSTED_HISTORY_PATH,
     outro_duration_sec: float = DEFAULT_OUTRO_DURATION_SEC,
 ) -> dict:
-    """Pick a fresh trending track, choose optimal retention duration, and extract hook WAV."""
+    """Pick a fresh viral vocal track, size to 40-50s, and extract highest vocal-energy slice WAV."""
     tmp_dir.mkdir(parents=True, exist_ok=True)
     history = load_json(history_path, default={"version": 1, "reels": []})
     posted_history_data = load_posted_history(posted_history_path)
@@ -685,6 +790,14 @@ def run(
                 )
                 errors.append(f"{resolved_check['title']}: duplicate after resolve ({dup_dl_reason})")
                 continue
+            # Also guard against resolved YouTube/SoundCloud video title revealing an instrumental/BGM upload
+            resolved_title_blob = str(dl_meta.get("video_title") or "").lower()
+            hit_inst = next((kw for kw in _INSTRUMENTAL_KEYWORDS if kw in resolved_title_blob), "")
+            if hit_inst:
+                dl_meta["full_audio_path"].unlink(missing_ok=True)
+                print(f"[trend_scout] Skipping resolved instrumental upload '{dl_meta.get('video_title')}' (matched '{hit_inst}').")
+                errors.append(f"{resolved_check['title']}: resolved instrumental ({hit_inst})")
+                continue
             approx_raw = candidate.get("approx_hook_start_sec")
             approx_start = float(approx_raw) if approx_raw is not None else None
             hook_start = (
@@ -699,8 +812,8 @@ def run(
             )
             hook_wav = tmp_dir / "hook_raw.wav"
             _extract_hook_wav(dl_meta["full_audio_path"], hook_start, hook_duration, hook_wav)
-            # Clean up full downloaded track promptly
-            dl_meta["full_audio_path"].unlink(missing_ok=True)
+            # Keep full downloaded track temporarily so Step 7 (lyric_sync) can re-slice if no vocals are detected;
+            # main.py unlinks full_audio_path immediately after Step 7 completes.
 
             title = str(candidate.get("title") or dl_meta["video_title"]).strip()
             artist = str(candidate.get("artist") or "Unknown Artist").strip()
@@ -712,6 +825,8 @@ def run(
                 "region": str(candidate.get("region") or "India/Global").strip(),
                 "mood_hint": str(candidate.get("mood_hint") or "emotional").strip(),
                 "energy_level": str(candidate.get("energy_level") or "mid").strip().lower(),
+                "viral_score": candidate.get("viral_score"),
+                "trending_velocity": str(candidate.get("trending_velocity") or "viral"),
                 "hook_lyrics_hint": str(candidate.get("hook_lyrics_hint") or "").strip(),
                 "search_query": str(candidate.get("search_query") or ""),
                 "youtube_url": dl_meta["youtube_url"],
@@ -723,11 +838,12 @@ def run(
                 "duration_rationale": dur_plan["duration_rationale"],
                 "duration_source": dur_plan["duration_source"],
                 "raw_audio_path": str(hook_wav),
+                "full_audio_path": str(dl_meta["full_audio_path"]),
             }
             print(
-                f"[trend_scout] Retention duration chosen: total={dur_plan['target_total_duration_sec']:.2f}s "
+                f"[trend_scout] Viral duration chosen: total={dur_plan['target_total_duration_sec']:.2f}s "
                 f"(hook={hook_duration:.2f}s + outro={dur_plan['outro_duration_sec']:.2f}s, "
-                f"extended={dur_plan['payoff_requires_extension']}, source={dur_plan['duration_source']}) — "
+                f"viral_score={result['viral_score']}, source={dur_plan['duration_source']}) — "
                 f"{dur_plan['duration_rationale']}"
             )
             print(

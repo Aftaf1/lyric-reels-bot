@@ -621,24 +621,48 @@ def main() -> int:
             critic.format_critic_report(track_info, creative_plan, critic_history, dry_run=dry_run, instagram_uploaded=False),
         )
 
-        # 7. Master audio + Faster-Whisper word-level lyric sync
-        print("\n=== Step 7/8: audio mastering + lyric_sync (Faster-Whisper) ===")
+        # 7. Master audio + Vocal-slice verification + Faster-Whisper word-level lyric sync
+        print("\n=== Step 7/8: audio mastering + vocal verification + lyric_sync (Faster-Whisper) ===")
         mastered_wav = tmp_dir / "hook_mastered.wav"
-        hook_dur = renderer.master_audio(
-            raw_audio_path=Path(track_info["raw_audio_path"]),
-            audio_mode=creative_plan.get("audio_mode", "original"),
-            out_wav=mastered_wav,
-        )
-        attempt_lyrics_path = tmp_dir / "lyrics_attempt_1.json"
-        lyrics_data = lyric_sync.run(
-            audio_path=mastered_wav,
-            duration_sec=hook_dur,
-            metaphor_plan=metaphor_plan,
-            out_json=attempt_lyrics_path,
-            gemini_api_key=gemini_api_key,
-            language_hint=str(track_info.get("language") or ""),
-            phrase_max_words=int(render_config.get("phrase_max_words") or 6),
-        )
+        raw_audio_file = Path(track_info["raw_audio_path"])
+        full_audio_raw = str(track_info.get("full_audio_path") or "").strip()
+        full_audio_file = Path(full_audio_raw) if full_audio_raw else None
+        try:
+            hook_dur = renderer.master_audio(
+                raw_audio_path=raw_audio_file,
+                audio_mode=creative_plan.get("audio_mode", "original"),
+                out_wav=mastered_wav,
+            )
+
+            def _remaster_after_reslice() -> float:
+                return renderer.master_audio(
+                    raw_audio_path=raw_audio_file,
+                    audio_mode=creative_plan.get("audio_mode", "original"),
+                    out_wav=mastered_wav,
+                )
+
+            attempt_lyrics_path = tmp_dir / "lyrics_attempt_1.json"
+            lyrics_data = lyric_sync.run(
+                audio_path=mastered_wav,
+                duration_sec=hook_dur,
+                metaphor_plan=metaphor_plan,
+                out_json=attempt_lyrics_path,
+                gemini_api_key=gemini_api_key,
+                language_hint=str(track_info.get("language") or ""),
+                phrase_max_words=int(render_config.get("phrase_max_words") or 6),
+                full_audio_path=full_audio_file,
+                raw_audio_path=raw_audio_file,
+                hook_start_sec=float(track_info.get("hook_start_sec") or 0.0),
+                allow_reslice=True,
+                remaster_fn=_remaster_after_reslice,
+            )
+            if lyrics_data.get("resliced"):
+                track_info["hook_start_sec"] = lyrics_data.get("hook_start_sec", track_info.get("hook_start_sec", 0.0))
+                hook_dur = float(lyrics_data.get("duration_sec") or hook_dur)
+                print(f"[main] Audio re-sliced to verified vocal window at {track_info['hook_start_sec']:.1f}s ({hook_dur:.2f}s).")
+        finally:
+            if full_audio_file and full_audio_file.exists():
+                full_audio_file.unlink(missing_ok=True)
 
         # 8. Remotion Render + Vision Critic + Auto-Tune / Self-Coding Retry Loop
         max_render_attempts = 1 + max_vision_retries

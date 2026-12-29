@@ -98,64 +98,53 @@ class StyleOnlyReferenceSynthesisTests(unittest.TestCase):
 
 
 class RetentionDurationPlanningTests(unittest.TestCase):
-    def test_gemini_duration_clamps_to_7_15_sweet_spot_unless_extension_justified(self) -> None:
-        # Unjustified 19s recommendation is clamped back into the 7–15s sweet spot.
-        res_clamped = trend_scout._choose_optimal_reel_duration(
-            {
-                "title": "Test Song",
-                "energy_level": "mid",
-                "recommended_duration_sec": 19.0,
-                "payoff_requires_extension": False,
-            },
-            outro_sec=1.4,
-        )
-        self.assertEqual(res_clamped["target_total_duration_sec"], 15.0)
-        self.assertEqual(res_clamped["hook_duration_sec"], 13.6)
-        self.assertFalse(res_clamped["payoff_requires_extension"])
-        self.assertEqual(res_clamped["duration_source"], "gemini_retention_plan")
-
-        # Very short 4s recommendation is clamped up to 7.0s total (5.6s hook + 1.4s outro).
+    def test_gemini_duration_clamps_strictly_to_40_50s_window(self) -> None:
+        # Old 12s short recommendation is clamped UP to 40.0s total (38.6s hook + 1.4s outro).
         res_min = trend_scout._choose_optimal_reel_duration(
-            {"recommended_duration_sec": 4.0, "payoff_requires_extension": False},
+            {"title": "Short Old Rec", "energy_level": "mid", "recommended_duration_sec": 12.0},
             outro_sec=1.4,
         )
-        self.assertEqual(res_min["target_total_duration_sec"], 7.0)
-        self.assertEqual(res_min["hook_duration_sec"], 5.6)
+        self.assertEqual(res_min["target_total_duration_sec"], 40.0)
+        self.assertEqual(res_min["hook_duration_sec"], 38.6)
+        self.assertFalse(res_min["payoff_requires_extension"])
+        self.assertEqual(res_min["duration_source"], "gemini_retention_plan")
 
-        # Justified lyric payoff extension may exceed 15s (capped at 22s).
-        res_ext = trend_scout._choose_optimal_reel_duration(
-            {
-                "recommended_duration_sec": 17.5,
-                "payoff_requires_extension": True,
-                "duration_rationale": "Slow build resolves on final chorus line.",
-            },
+        # Over-long 65s recommendation is clamped DOWN to 50.0s total (48.6s hook + 1.4s outro).
+        res_max = trend_scout._choose_optimal_reel_duration(
+            {"recommended_duration_sec": 65.0},
             outro_sec=1.4,
         )
-        self.assertEqual(res_ext["target_total_duration_sec"], 17.5)
-        self.assertEqual(res_ext["hook_duration_sec"], 16.1)
-        self.assertTrue(res_ext["payoff_requires_extension"])
+        self.assertEqual(res_max["target_total_duration_sec"], 50.0)
+        self.assertEqual(res_max["hook_duration_sec"], 48.6)
 
-    def test_heuristic_picks_loop_friendly_sweet_spot_and_only_extends_long_payoff(self) -> None:
+        # In-window 45.5s recommendation is preserved verbatim.
+        res_ok = trend_scout._choose_optimal_reel_duration(
+            {"recommended_duration_sec": 45.5, "duration_rationale": "Full viral chorus + bridge payoff."},
+            outro_sec=1.4,
+        )
+        self.assertEqual(res_ok["target_total_duration_sec"], 45.5)
+        self.assertEqual(res_ok["hook_duration_sec"], 44.1)
+
+    def test_heuristic_targets_40_50s_around_45s_default(self) -> None:
         upbeat = trend_scout._choose_optimal_reel_duration(
             {"energy_level": "upbeat", "mood_hint": "hype drive", "hook_lyrics_hint": "Husn tera tauba tauba"},
             outro_sec=1.4,
         )
-        self.assertTrue(7.0 <= upbeat["target_total_duration_sec"] <= 12.0)
-        self.assertFalse(upbeat["payoff_requires_extension"])
+        self.assertTrue(40.0 <= upbeat["target_total_duration_sec"] <= 50.0)
+        self.assertEqual(upbeat["target_total_duration_sec"], 42.5)
 
         mid = trend_scout._choose_optimal_reel_duration(
-            {"energy_level": "mid", "mood_hint": "warm nostalgic pop", "hook_lyrics_hint": "Birds of a feather we should stick together forever"},
+            {"energy_level": "mid", "mood_hint": "warm nostalgic pop", "hook_lyrics_hint": "Birds of a feather we should stick together"},
             outro_sec=1.4,
         )
-        self.assertTrue(7.0 <= mid["target_total_duration_sec"] <= 15.0)
-        self.assertFalse(mid["payoff_requires_extension"])
+        self.assertEqual(mid["target_total_duration_sec"], 45.0)
 
         moody_short = trend_scout._choose_optimal_reel_duration(
             {"energy_level": "moody", "mood_hint": "heartbreak indie", "hook_lyrics_hint": "Jo tum mere ho"},
             outro_sec=1.4,
         )
-        self.assertTrue(7.0 <= moody_short["target_total_duration_sec"] <= 15.0)
-        self.assertFalse(moody_short["payoff_requires_extension"])
+        self.assertTrue(40.0 <= moody_short["target_total_duration_sec"] <= 50.0)
+        self.assertEqual(moody_short["target_total_duration_sec"], 46.0)
 
         long_payoff = trend_scout._choose_optimal_reel_duration(
             {
@@ -168,28 +157,30 @@ class RetentionDurationPlanningTests(unittest.TestCase):
             },
             outro_sec=1.4,
         )
-        self.assertGreater(long_payoff["target_total_duration_sec"], 15.0)
-        self.assertTrue(long_payoff["payoff_requires_extension"])
+        self.assertTrue(40.0 <= long_payoff["target_total_duration_sec"] <= 50.0)
+        self.assertEqual(long_payoff["target_total_duration_sec"], 47.5)
 
     def test_env_override_takes_precedence(self) -> None:
         res = trend_scout._choose_optimal_reel_duration(
-            {"recommended_duration_sec": 10.0},
+            {"recommended_duration_sec": 45.0},
             outro_sec=1.4,
-            env_override="9.5",
+            env_override="44.0",
         )
-        self.assertEqual(res["hook_duration_sec"], 9.5)
-        self.assertEqual(res["target_total_duration_sec"], 10.9)
+        self.assertEqual(res["hook_duration_sec"], 44.0)
+        self.assertEqual(res["target_total_duration_sec"], 45.4)
         self.assertEqual(res["duration_source"], "env_override")
 
     def test_metaphor_analyst_and_critic_scale_phrase_bounds_with_duration(self) -> None:
         self.assertEqual(metaphor_analyst.target_phrase_count_bounds(7.0), (3, 4))
         self.assertEqual(metaphor_analyst.target_phrase_count_bounds(10.5), (4, 5))
         self.assertEqual(metaphor_analyst.target_phrase_count_bounds(14.0), (5, 6))
+        self.assertEqual(metaphor_analyst.target_phrase_count_bounds(26.0), (8, 12))
+        self.assertEqual(metaphor_analyst.target_phrase_count_bounds(43.6), (12, 18))
 
-        short_plan = metaphor_analyst._fallback_metaphor_plan(
-            {"title": "Loop", "language": "Hindi", "hook_duration_sec": 7.6, "hook_lyrics_hint": "Ek line bas"}
+        full_plan = metaphor_analyst._fallback_metaphor_plan(
+            {"title": "Viral Track", "language": "Hindi", "hook_duration_sec": 43.6, "hook_lyrics_hint": "Jo tum mere ho"}
         )
-        self.assertEqual(len(short_plan["phrases"]), 3)
+        self.assertTrue(12 <= len(full_plan["phrases"]) <= 18)
 
         hook_plan = {
             "opening_visual_directive": "Start mid-motion with bold light.",
@@ -202,22 +193,25 @@ class RetentionDurationPlanningTests(unittest.TestCase):
             "art_style_summary": "35mm analog solitude",
             "aspect_ratio_mode": "full_9_16",
             "color_palette": {"primary": "#E2B26B"},
-            "shots": [{"camera_perspective": f"cam_{i}"} for i in range(3)],
+            "shots": [{"camera_perspective": f"cam_{i}"} for i in range(len(full_plan["phrases"]))],
         }
-        short_crit = critic.run(
-            track_info={"song_key": "loop::a", "hook_duration_sec": 7.6},
-            metaphor_plan=short_plan,
+        ok_crit = critic.run(
+            track_info={"song_key": "viral::a", "hook_duration_sec": 43.6},
+            metaphor_plan=full_plan,
             hook_plan=hook_plan,
             creative_plan=creative_plan,
             playbook={},
             history={"reels": []},
             gemini_api_key="",
         )
-        self.assertFalse(any("lyric phrases" in hf for hf in short_crit["hard_failures"]), short_crit["hard_failures"])
+        self.assertFalse(any("lyric phrases" in hf for hf in ok_crit["hard_failures"]), ok_crit["hard_failures"])
 
-        # Same 3 phrases should fail on a longer 13.6s hook.
-        long_crit = critic.run(
-            track_info={"song_key": "long::b", "hook_duration_sec": 13.6},
+        short_plan = metaphor_analyst._fallback_metaphor_plan(
+            {"title": "Loop", "language": "Hindi", "hook_duration_sec": 7.6, "hook_lyrics_hint": "Ek line bas"}
+        )
+        # 3 phrases must fail on a 43.6s hook.
+        bad_crit = critic.run(
+            track_info={"song_key": "short::b", "hook_duration_sec": 43.6},
             metaphor_plan=short_plan,
             hook_plan=hook_plan,
             creative_plan=creative_plan,
@@ -225,7 +219,144 @@ class RetentionDurationPlanningTests(unittest.TestCase):
             history={"reels": []},
             gemini_api_key="",
         )
-        self.assertTrue(any("lyric phrases" in hf for hf in long_crit["hard_failures"]), long_crit["hard_failures"])
+        self.assertTrue(any("lyric phrases" in hf for hf in bad_crit["hard_failures"]), bad_crit["hard_failures"])
+
+
+class ViralSelectionAndVocalSliceTests(unittest.TestCase):
+    def test_viral_filter_rejects_obscure_and_instrumental_and_ranks_by_velocity(self) -> None:
+        self.assertFalse(trend_scout._is_viral_non_instrumental_candidate({"title": "Sad Piano Cover", "viral_score": 9.1})[0])
+        self.assertFalse(trend_scout._is_viral_non_instrumental_candidate({"title": "Chill BGM", "viral_score": 9.0})[0])
+        self.assertFalse(trend_scout._is_viral_non_instrumental_candidate({"title": "Track", "is_instrumental": True, "viral_score": 9.5})[0])
+        self.assertFalse(trend_scout._is_viral_non_instrumental_candidate({"title": "Obscure Track", "viral_score": 5.8})[0])
+        self.assertTrue(trend_scout._is_viral_non_instrumental_candidate({"title": "Jo Tum Mere Ho", "viral_score": 9.5, "is_instrumental": False})[0])
+
+        mock_gemini = {
+            "candidates": [
+                {"title": "Obscure Song", "artist": "X", "viral_score": 5.2, "trending_velocity": "rising", "is_instrumental": False},
+                {"title": "Lofi Beat Study", "artist": "Y", "viral_score": 9.8, "trending_velocity": "explosive", "is_instrumental": False},
+                {"title": "Evergreen Hit", "artist": "Z", "viral_score": 8.9, "trending_velocity": "evergreen_viral", "is_instrumental": False},
+                {"title": "Top Viral Anthem", "artist": "W", "viral_score": 9.7, "trending_velocity": "explosive", "is_instrumental": False},
+            ]
+        }
+        with mock.patch.object(trend_scout, "gemini_generate_json", return_value=(mock_gemini, "mock-model")):
+            picked = trend_scout._pick_candidates(gemini_api_key="demo", used_keys=set())
+        titles = [c["title"] for c in picked]
+        self.assertEqual(titles, ["Top Viral Anthem", "Evergreen Hit"])
+
+    def test_vocal_presence_and_reslice_skips_instrumental_intro(self) -> None:
+        import shutil
+        import subprocess
+        from agents import lyric_sync
+
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if not ffmpeg_bin:
+            self.skipTest("ffmpeg unavailable")
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            full_wav = tdir / "full.wav"
+            intro_wav = tdir / "intro_slice.wav"
+            # 16s bass-only intro (110 Hz) + 16s modulated vocal-formant chorus (620 + 1350 + 2300 Hz @ 3.5 Hz syllable modulation)
+            subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-nostats",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "aevalsrc='0.45*sin(2*PI*110*t)':s=16000:d=16",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "aevalsrc='(0.45+0.42*sin(2*PI*3.5*t))*(0.4*sin(2*PI*620*t)+0.35*sin(2*PI*1350*t)+0.25*sin(2*PI*2300*t))':s=16000:d=16",
+                    "-filter_complex",
+                    "[0:a][1:a]concat=n=2:v=0:a=1[outa]",
+                    "-map",
+                    "[outa]",
+                    "-ar",
+                    "16000",
+                    "-ac",
+                    "1",
+                    str(full_wav),
+                ],
+                check=True,
+            )
+            lyric_sync._extract_audio_slice(full_wav, 0.0, 6.0, intro_wav)
+            chk_intro = lyric_sync.detect_vocal_presence(intro_wav, gemini_api_key="")
+            self.assertFalse(chk_intro["has_vocals"], chk_intro)
+
+            best_start = lyric_sync.find_highest_vocal_energy_window(full_wav, hook_duration=6.0, exclude_starts=[0.0])
+            self.assertIsNotNone(best_start)
+            self.assertGreaterEqual(best_start, 14.0)
+
+            res = lyric_sync.ensure_vocal_slice(
+                raw_audio_path=intro_wav,
+                full_audio_path=full_wav,
+                hook_duration=6.0,
+                initial_start=0.0,
+                gemini_api_key="",
+                max_reslices=2,
+            )
+            self.assertTrue(res["resliced"], res)
+            self.assertTrue(res["vocal_check"]["has_vocals"], res)
+            self.assertGreaterEqual(res["start_sec"], 14.0)
+
+
+class HardCutAndParallaxTests(unittest.TestCase):
+    def test_45s_blueprint_schedule_emits_15_to_19_hard_cuts_and_lifts_dark_palette(self) -> None:
+        from agents import renderer
+        import reference_blueprint
+
+        drive_bp = {
+            "source_video": "drive_ref.mp4",
+            "cuts_per_min": 17.64,
+            "avg_shot_duration_sec": 2.92,
+            "cut_timestamps": [2.9, 5.8, 8.7, 11.6, 14.5, 17.4],
+            "analyzed_duration_sec": 20.4,
+            "dominant_palette": {
+                "mapped_palette": {
+                    "bg": "#0A0C0F",
+                    "primary": "#091012",
+                    "secondary": "#0A1012",
+                    "text": "#90807A",
+                    "accent": "#323832",
+                }
+            },
+        }
+        shots = [{"index": i + 1, "start_sec": i * 3.1, "end_sec": (i + 1) * 3.1, "camera_motion": "zoom_in"} for i in range(14)]
+        scheduled = renderer._build_blueprint_cut_schedule(shots, drive_bp, beats=[], hook_duration=43.6)
+        self.assertTrue(15 <= len(scheduled) <= 19, f"Expected 15-19 cuts, got {len(scheduled)}")
+        cpm = (len(scheduled) - 1) * 60.0 / 43.6
+        self.assertGreaterEqual(cpm, 15.0)
+        # Consecutive camera motions vary
+        for i in range(1, len(scheduled)):
+            self.assertNotEqual(scheduled[i]["camera_motion"], scheduled[i - 1]["camera_motion"])
+
+        # Dark near-black Drive slots must be lifted while preserving readable contrast
+        lifted, adopted = renderer._adopt_blueprint_palette({}, drive_bp)
+        self.assertTrue(adopted)
+        self.assertGreaterEqual(renderer._rel_luma_hex(lifted["primary"]), 0.42)
+        self.assertGreaterEqual(renderer._rel_luma_hex(lifted["accent"]), 0.48)
+        self.assertGreaterEqual(renderer._hex_contrast_ratio(lifted["bg"], lifted["text"]), 4.5)
+
+        # Blueprint extractor slot mapper also refuses to crush dark palettes
+        mapped = reference_blueprint._map_palette_slots([((10, 12, 15), 0.7), ((9, 16, 18), 0.2), ((50, 56, 50), 0.1)])
+        self.assertGreaterEqual(reference_blueprint._rel_luminance(reference_blueprint.parse_hex_color(mapped["primary"])), 0.42)
+        self.assertGreaterEqual(reference_blueprint._rel_luminance(reference_blueprint.parse_hex_color(mapped["accent"])), 0.48)
+        self.assertEqual(reference_blueprint.MAX_ANALYSIS_SEC, 50.0)
+
+    def test_remotion_hard_cut_mode_and_parallax_amplitude(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        tsx = (root / "remotion" / "src" / "LyricReel.tsx").read_text(encoding="utf-8")
+        self.assertIn("const hardCutMode = bpCutsPerMin >= 10 || crossDissolveSec <= 0.16;", tsx)
+        self.assertIn("hardCutMode={hardCutMode}", tsx)
+        self.assertIn("Math.min(0.85, Number(depthProfile.parallax_speed", tsx)
+        self.assertIn("[-72 * dirSign * pAmp, 72 * dirSign * pAmp]", tsx)
+        self.assertIn("[-58 * dirSign * pf, 58 * dirSign * pf]", tsx)
+        self.assertIn("bg: rawPalette.bg || bpPal?.bg", tsx)
 
 
 if __name__ == "__main__":

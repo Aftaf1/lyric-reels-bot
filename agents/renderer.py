@@ -32,7 +32,7 @@ import subprocess
 from typing import Any, Optional
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 import requests
 
 from agents.utils import clamp, env_bool, load_json, parse_hex_color, save_json
@@ -135,7 +135,7 @@ def master_audio(raw_audio_path: Path, audio_mode: str, out_wav: Path) -> float:
     )
 
     shaped_dur = probe_duration(shaped_wav)
-    final_hook_dur = min(shaped_dur, 19.5)
+    final_hook_dur = min(shaped_dur, 50.0)
     fade_out_st = max(0.25, final_hook_dur - 0.2)
 
     subprocess.run(
@@ -238,6 +238,7 @@ def snap_shots_to_beats(shots: list[dict], beats: list[float], hook_duration: fl
 
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_CAMERA_MOTION_CYCLE = ("zoom_in", "pan_right", "zoom_out", "pan_left", "tilt_up", "drift_diagonal")
 
 
 def _rel_luma_hex(hex_color: str) -> float:
@@ -252,8 +253,31 @@ def _hex_contrast_ratio(hex_a: str, hex_b: str) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
+def _lift_dark_slot_hex(hex_color: str, target_luma: float, sat_boost: float = 1.24) -> str:
+    """Lift near-black palette slots toward target_luma while keeping hue direction intact."""
+    r, g, b = [float(v) for v in parse_hex_color(hex_color)]
+    cur = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    if cur >= target_luma:
+        return f"#{int(r):02X}{int(g):02X}{int(b):02X}"
+    mean_rgb = (r + g + b) / 3.0
+    r = max(0.0, mean_rgb + (r - mean_rgb) * sat_boost)
+    g = max(0.0, mean_rgb + (g - mean_rgb) * sat_boost)
+    b = max(0.0, mean_rgb + (b - mean_rgb) * sat_boost)
+    cur2 = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    if cur2 < 0.03:
+        rr = int(clamp(target_luma * 255 * 1.12, 0, 255))
+        gg = int(clamp(target_luma * 255 * 0.96, 0, 255))
+        bb = int(clamp(target_luma * 255 * 0.74, 0, 255))
+        return f"#{rr:02X}{gg:02X}{bb:02X}"
+    gain = target_luma / max(cur2, 1e-4)
+    rr = int(clamp(round(r * gain), 0, 255))
+    gg = int(clamp(round(g * gain), 0, 255))
+    bb = int(clamp(round(b * gain), 0, 255))
+    return f"#{rr:02X}{gg:02X}{bb:02X}"
+
+
 def _adopt_blueprint_palette(base_palette: dict[str, Any], drive_blueprint: Optional[dict[str, Any]]) -> tuple[dict[str, Any], bool]:
-    """Merge contrast-safe measured hex colors from drive_blueprint into the renderer palette."""
+    """Merge contrast-safe measured hex colors from drive_blueprint without collapsing accents to near-black."""
     merged = dict(base_palette or {})
     if not drive_blueprint or not isinstance(drive_blueprint, dict):
         return merged, False
@@ -269,6 +293,14 @@ def _adopt_blueprint_palette(base_palette: dict[str, Any], drive_blueprint: Opti
     if adopted:
         bg_hex = str(merged.get("bg") or "#0D0B0E")
         text_hex = str(merged.get("text") or "#F8F3EA")
+        if _rel_luma_hex(bg_hex) < 0.35:
+            # Lift only crushed near-black slots so rich editorial colors (e.g. #9E2A2B, #E09F3E) stay exact.
+            if _rel_luma_hex(str(merged.get("primary") or "#000000")) < 0.22:
+                merged["primary"] = _lift_dark_slot_hex(str(merged["primary"]), 0.44, sat_boost=1.28)
+            if _rel_luma_hex(str(merged.get("secondary") or "#000000")) < 0.16:
+                merged["secondary"] = _lift_dark_slot_hex(str(merged["secondary"]), 0.30, sat_boost=1.18)
+            if _rel_luma_hex(str(merged.get("accent") or "#000000")) < 0.42:
+                merged["accent"] = _lift_dark_slot_hex(str(merged["accent"]), 0.50, sat_boost=1.32)
         if _hex_contrast_ratio(bg_hex, text_hex) < 4.5:
             merged["text"] = "#141216" if _rel_luma_hex(bg_hex) > 0.6 else "#F8F3EA"
     return merged, adopted
@@ -280,9 +312,9 @@ def _build_blueprint_cut_schedule(
     beats: list[float],
     hook_duration: float,
     min_shot_sec: float = 0.85,
-    max_segments: int = 12,
+    max_segments: int = 24,
 ) -> list[dict]:
-    """Schedule scene cuts from measured viral/drive blueprint timestamps without copying reference total duration."""
+    """Schedule hard visual cuts from measured viral/drive blueprint cadence without copying reference total duration."""
     if not shots:
         return []
     if not blueprint or not isinstance(blueprint, dict):
@@ -296,12 +328,17 @@ def _build_blueprint_cut_schedule(
     if not raw_cuts and ref_cpm < 6.0:
         return snap_shots_to_beats(shots, beats, hook_duration)
 
-    # Preserve measured cadence inside the song's own hook_duration (NEVER mirror ref total duration).
+    # For 40-50s Reels, keep effective shot cadence crisp inside ~2.2-2.9s (~15-19 distinct hard cuts, cpm >= 18).
+    long_reel = hook_duration >= 30.0
+    eff_min = max(min_shot_sec, 2.2) if long_reel else min_shot_sec
+    eff_max = 2.90 if long_reel else 3.20
+
     target_cuts: list[float] = []
     if raw_cuts:
         ref_dur = float(blueprint.get("analyzed_duration_sec") or blueprint.get("duration_sec") or (raw_cuts[-1] + max(1.0, ref_avg_shot)))
         boundaries = [0.0, *raw_cuts, max(raw_cuts[-1] + 0.5, ref_dur)]
-        intervals = [max(min_shot_sec, boundaries[i + 1] - boundaries[i]) for i in range(len(boundaries) - 1)]
+        raw_intervals = [boundaries[i + 1] - boundaries[i] for i in range(len(boundaries) - 1)]
+        intervals = [clamp(iv, eff_min, eff_max) for iv in raw_intervals]
         cursor = 0.0
         idx = 0
         while len(target_cuts) < max_segments - 1:
@@ -312,7 +349,8 @@ def _build_blueprint_cut_schedule(
             target_cuts.append(round(cursor, 3))
             idx += 1
     else:
-        step = clamp(ref_avg_shot if ref_avg_shot > 0 else (60.0 / max(6.0, ref_cpm)), min_shot_sec, 3.5)
+        base_step = ref_avg_shot if ref_avg_shot > 0 else (60.0 / max(6.0, ref_cpm))
+        step = clamp(base_step, eff_min, eff_max)
         cursor = step
         while cursor < hook_duration - min_shot_sec and len(target_cuts) < max_segments - 1:
             target_cuts.append(round(cursor, 3))
@@ -345,6 +383,7 @@ def _build_blueprint_cut_schedule(
                 "start_sec": round(start, 3),
                 "end_sec": round(end, 3),
                 "duration_sec": round(end - start, 3),
+                "camera_motion": _CAMERA_MOTION_CYCLE[i % len(_CAMERA_MOTION_CYCLE)],
                 "blueprint_paced": True,
             }
         )
@@ -851,6 +890,50 @@ def _stage_seeded_textures_and_cutouts(
     return overlay_map, staged_cutouts
 
 
+def _make_blueprint_cut_variant(
+    base_img: Image.Image,
+    cut_idx: int,
+    palette: dict[str, Any],
+    target_w: int,
+    target_h: int,
+) -> Image.Image:
+    """Create a visibly distinct framing/crop/grade plate so every blueprint hard cut reads as a new shot."""
+    src = base_img.convert("RGB")
+    w, h = src.size
+    mode = cut_idx % 6
+    if mode in {1, 3, 5}:
+        src = ImageOps.mirror(src)
+    # Tight asymmetric camera crops (extreme close-up / offset angle feel)
+    crop_boxes = [
+        (0.0, 0.0, 1.0, 1.0),
+        (0.14, 0.06, 0.90, 0.80),
+        (0.04, 0.16, 0.84, 0.96),
+        (0.18, 0.14, 0.98, 0.94),
+        (0.08, 0.02, 0.92, 0.78),
+        (0.12, 0.12, 0.88, 0.88),
+    ]
+    x0f, y0f, x1f, y1f = crop_boxes[mode]
+    cropped = src.crop((int(w * x0f), int(h * y0f), max(int(w * x0f) + 16, int(w * x1f)), max(int(h * y0f) + 16, int(h * y1f))))
+    out = cropped.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+    # Distinct editorial exposure/contrast/warmth shift across alternating cuts for strong scene delta
+    arr = np.asarray(out, dtype=np.float32)
+    pr, pg, pb = parse_hex_color(str(palette.get("primary") or "#B8944A"))
+    ar, ag, ab = parse_hex_color(str(palette.get("accent") or "#E3C070"))
+    tint = np.array(
+        [pr, pg, pb] if cut_idx % 2 == 0 else [ar, ag, ab],
+        dtype=np.float32,
+    )
+    mix_amt = 0.16 if cut_idx % 3 == 0 else 0.24
+    bright_mult = (0.76, 1.18, 0.88, 1.24, 0.80, 1.12)[mode]
+    mean_v = float(np.mean(arr))
+    contrast_mult = (1.16, 1.08, 1.22, 1.06, 1.18, 1.12)[mode]
+    arr = (arr - mean_v) * contrast_mult + mean_v
+    arr = arr * (1.0 - mix_amt) + tint * mix_amt
+    arr = arr * bright_mult
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGB")
+
+
 def _assign_scene_blocks_and_transitions(
     scenes: list[dict[str, Any]],
     drive_blueprint: Optional[dict[str, Any]],
@@ -858,7 +941,7 @@ def _assign_scene_blocks_and_transitions(
     asset_mode: str,
     staged_cutouts: list[str],
 ) -> list[dict[str, Any]]:
-    """Assign switchable sceneBlock, blueprint transitionIn, and optional staged transparent cutoutSrc to each scene."""
+    """Assign alternating sceneBlock, blueprint transitionIn, and staged transparent cutoutSrc to each scene."""
     if not scenes:
         return []
     pacing_bp = viral_blueprint or drive_blueprint or {}
@@ -866,9 +949,11 @@ def _assign_scene_blocks_and_transitions(
     bp_transitions = list(pacing_bp.get("transition_types") or [])
     first_2s_motion = float(pacing_bp.get("first_2s_motion_energy") or 0.0)
     density_band = str(((style_bp.get("visual_density") or {}).get("density_band")) or "")
-    fallback_tx = ["zoom_punch", "whip_pan", "hard_cut", "flash"]
+    fallback_tx = ["zoom_punch", "whip_pan", "flash", "hard_cut"]
+    block_cycle = ["EditorialTitleSlam", "MultiPlaneCollageScene", "AtmosphericDepthScene"]
 
     out: list[dict[str, Any]] = []
+    prev_block = ""
     for idx, sc in enumerate(scenes):
         entry = dict(sc)
         st = float(entry.get("start_sec") or 0.0)
@@ -892,13 +977,19 @@ def _assign_scene_blocks_and_transitions(
         elif idx == 0 and (first_2s_motion >= 0.04 or matched_tx in {"flash", "zoom_punch"}):
             block = "EditorialTitleSlam"
         elif asset_mode == "collage_editorial" or density_band == "layered_collage" or entry.get("foregroundSrc"):
-            # Alternate occasional breathing shot when >= 4 scenes so pacing feels editorial
-            block = "AtmosphericDepthScene" if (len(scenes) >= 4 and idx % 3 == 2) else "MultiPlaneCollageScene"
+            # Rotate all 3 distinct scene blocks so consecutive cuts visibly transform layout & framing.
+            if len(scenes) >= 4:
+                block = "MultiPlaneCollageScene" if idx % 3 == 1 else ("AtmosphericDepthScene" if idx % 3 == 2 else "EditorialTitleSlam")
+            else:
+                block = "AtmosphericDepthScene" if (len(scenes) >= 3 and idx % 3 == 2) else "MultiPlaneCollageScene"
         else:
-            block = "AtmosphericDepthScene"
+            block = block_cycle[idx % len(block_cycle)]
+        if prev_block and block == prev_block and len(scenes) >= 2:
+            block = next(b for b in block_cycle if b != prev_block)
+        prev_block = block
         entry["sceneBlock"] = block
 
-        if staged_cutouts and block == "MultiPlaneCollageScene":
+        if staged_cutouts and block in {"MultiPlaneCollageScene", "AtmosphericDepthScene"}:
             entry["cutoutSrc"] = staged_cutouts[idx % len(staged_cutouts)]
         out.append(entry)
 
@@ -915,12 +1006,13 @@ def _build_sfx_events(
     hook_duration: float,
     media_dir: Path,
     sfx_dir: Path = Path("assets/sfx"),
-    max_events: int = 8,
+    max_events: Optional[int] = None,
     min_gap_sec: float = 0.65,
 ) -> list[dict[str, Any]]:
     """Stage seeded assets/sfx/*.wav files and map scene cuts (priority) + onset peaks to ducked Remotion <Audio> SFX (0.25-0.32)."""
     if not sfx_dir or not sfx_dir.exists() or hook_duration <= 0.6:
         return []
+    eff_max_events = int(max_events) if max_events is not None else max(8, min(18, int(round(hook_duration / 2.8))))
     available: dict[str, Path] = {}
     for fname in set(_SFX_KIND_FILES.values()):
         cand = sfx_dir / fname
@@ -953,7 +1045,7 @@ def _build_sfx_events(
 
     # 4. Blueprint-measured audio transient peaks (priority 1 — fills open gaps without overriding cuts)
     sfx_bp = viral_blueprint if (viral_blueprint and viral_blueprint.get("sfx_timestamps")) else (drive_blueprint or {})
-    for peak in list(sfx_bp.get("sfx_timestamps") or [])[:12]:
+    for peak in list(sfx_bp.get("sfx_timestamps") or [])[:16]:
         ts = float(peak.get("time_sec") or 0.0)
         if not (0.20 <= ts <= hook_duration - 0.30):
             continue
@@ -969,7 +1061,7 @@ def _build_sfx_events(
     candidates.sort(key=lambda item: (item[0], item[1]))
     chosen: list[dict[str, Any]] = []
     for _prio, ts, fname, kind, vol in candidates:
-        if len(chosen) >= max_events:
+        if len(chosen) >= eff_max_events:
             break
         if any(abs(ts - ev["time_sec"]) < min_gap_sec for ev in chosen):
             continue
@@ -1143,11 +1235,14 @@ def _prepare_artwork_scenes(
         base_idx = shot.get("base_shot_idx")
         reused_base = prepared_base_shots.get(int(base_idx)) if isinstance(base_idx, int) else None
         if reused_base is not None:
-            base_img, base_src_name, base_bg_source, base_insert_raw, base_insert_source = reused_base
+            base_img, _base_src_name, base_bg_source, base_insert_raw, base_insert_source = reused_base
+            variant_img = _make_blueprint_cut_variant(base_img, idx, palette, target_w, target_h)
+            variant_name = f"scene_{idx}.jpg"
+            variant_img.save(media_dir / variant_name, format="JPEG", quality=92)
             scene_entry: dict[str, Any] = {
                 "index": shot["index"],
                 "kind": "image",
-                "src": f"media/{base_src_name}",
+                "src": f"media/{variant_name}",
                 "start_sec": shot["start_sec"],
                 "end_sec": shot["end_sec"],
                 "duration_sec": shot["duration_sec"],
@@ -1476,9 +1571,9 @@ def run(
     pacing_bp = viral_blueprint or drive_blueprint
     pacing_cpm = float((pacing_bp or {}).get("cuts_per_min") or 0.0)
     if pacing_cpm >= 28.0:
-        cross_dissolve_sec = min(cross_dissolve_sec, 0.20)
-    elif pacing_cpm >= 18.0:
-        cross_dissolve_sec = min(cross_dissolve_sec, 0.30)
+        cross_dissolve_sec = min(cross_dissolve_sec, 0.10)
+    elif pacing_cpm >= 10.0 or pacing_bp:
+        cross_dissolve_sec = min(cross_dissolve_sec, 0.12)
     if palette_adopted:
         print(f"[renderer] Adopted measured Drive blueprint palette: {palette}")
 
@@ -1506,6 +1601,7 @@ def run(
         {
             "drive_src": (drive_blueprint or {}).get("source_video"),
             "viral_src": (viral_blueprint or {}).get("source_video"),
+            "shot_count": len(shots),
             "cuts": [s["start_sec"] for s in shots],
             "bg": palette.get("bg"),
             "textures": sorted(p.name for p in textures_dir.glob("*.png")) if textures_dir.exists() else [],

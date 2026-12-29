@@ -4,7 +4,7 @@
     "max_critic_retries": 2,
     "max_vision_retries": 4
   },
-  "last_bottleneck_category": "vision_editorial_collage_layering",
+  "last_bottleneck_category": "vision_lyric_accuracy_clarity",
   "consecutive_bottleneck_count": 1,
   "decisions": [
     {
@@ -3279,17 +3279,74 @@
       "validation_note": "py_compile + locked-guard invariants passed",
       "vision_score_at_decision": 2.4,
       "hard_failures_at_decision": 5,
-      "evaluated": false,
+      "evaluated": true,
       "reverted": false,
-      "outcome": "pending_next_run",
+      "outcome": "kept",
       "executive_summary_5lines": [
         "Bootcamp round 24 gated at NEEDS_REVIEW with vision score regressing to 2.4/10.",
         "Vision Critic flagged editorial_collage_layering (2.0/10) as the primary bottleneck with severe flat B-roll penalties.",
         "Rendered video failed Blind Parity due to missing character cutouts and mismatched Hindi lyrics against an English fantasy reference.",
         "Self-coder iteration 3 lifted the baseline from 0.1 to 2.4 via code patches, but deeper compositing depth is required.",
         "Increased max_vision_retries to 4 and boosted camera zoom/vignette dynamics to give subsequent self-coder loops more visual leverage."
+      ],
+      "evaluated_at_utc": "2026-12-29T13:06:12.255700+00:00",
+      "next_run_vision_score": 6.2
+    },
+    {
+      "timestamp": "2026-12-29T13:06:20.236064+00:00",
+      "run_mode": "manual",
+      "model_used": "gemini_supervisor:gemini-3.5-flash-lite",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "below_gate (6.2, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 2.4,
+        "curr_vision_score": 6.2,
+        "vision_delta": 3.8,
+        "avg_recent_vision_score": 3.77,
+        "avg_recent_plan_score": 8.57,
+        "curr_plan_score": 8.7,
+        "trend_direction": "improving",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_lyric_accuracy_clarity",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 1,
+      "runs_since_last_edit": 1,
+      "cooldown_active": true,
+      "reasoning": "The pipeline is currently in manual mode with `cooldown_active` true (`consecutive_bottleneck_count` = 1 < `min_repeat_for_tuning` = 2, and `runs_since_last_edit` = 1 < `min_runs_between_edits` = 3). Therefore, parameter tuning is blocked per rules, requiring us to hold adjustments and observe current performance.",
+      "recommended_human_action": "Improve lyric_accuracy_clarity via assets/clips or review comparison_sheet.jpg.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_no_edit",
+      "validation_note": "hard guards locked",
+      "vision_score_at_decision": 6.2,
+      "hard_failures_at_decision": 6,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "Run mode is manual with gate status showing NEEDS_REVIEW and score at 6.2/10.",
+        "Vision critic identifies lyric accuracy, clarity, and pacing mismatch against reference benchmarks.",
+        "Consecutive bottleneck count is 1, which is below the threshold of 2 required for parameter tuning.",
+        "Cooldown is active as only 1 run has passed since the last edit against a minimum of 3 required runs.",
+        "No parameter adjustments or playbook weights are modified in this cycle; holding current state for observation."
       ]
     }
   ],
-  "last_run_utc": "2026-12-29T10:01:31.309915+00:00"
+  "last_run_utc": "2026-12-29T13:06:20.236064+00:00"
 }

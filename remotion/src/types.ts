@@ -54,6 +54,43 @@ export interface FontPairing {
   animation_style?: string;
 }
 
+export interface BlueprintPalette {
+  hex_colors?: { hex: string; share: number }[];
+  mapped_palette?: Partial<ColorPalette>;
+  luminance_curve?: number[];
+  contrast_curve?: number[];
+  avg_luminance?: number;
+  avg_contrast?: number;
+}
+
+export interface BlueprintSafeZones {
+  top_pct?: number;
+  bottom_pct?: number;
+  left_pct?: number;
+  right_pct?: number;
+  primary_text_band?: "upper_mid" | "center" | "lower_mid" | string;
+  vertical_center_pct?: number;
+  band_edge_density?: Record<string, number>;
+}
+
+export interface ReferenceBlueprint {
+  version?: number;
+  role?: string;
+  source_video?: string;
+  duration_sec?: number;
+  analyzed_duration_sec?: number;
+  cut_timestamps?: number[];
+  cuts_per_min?: number;
+  avg_shot_duration_sec?: number;
+  dominant_palette?: BlueprintPalette;
+  motion_energy_curve?: number[];
+  avg_motion_energy?: number;
+  peak_motion_energy?: number;
+  first_2s_motion_energy?: number;
+  text_zone_ratio?: number;
+  layout_safe_zones?: BlueprintSafeZones;
+}
+
 export interface LyricReelProps {
   fps: number;
   hookDurationSec: number;
@@ -85,6 +122,8 @@ export interface LyricReelProps {
   paperTextureOpacity?: number;
   frameStyle?: FrameStyle | string;
   enableCollageFrames?: boolean;
+  driveBlueprint?: ReferenceBlueprint | null;
+  viralBlueprint?: ReferenceBlueprint | null;
   beats: number[];
   scenes: SceneAsset[];
   phrases: LyricPhrase[];

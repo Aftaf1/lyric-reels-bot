@@ -237,6 +237,121 @@ def snap_shots_to_beats(shots: list[dict], beats: list[float], hook_duration: fl
     return out
 
 
+_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _rel_luma_hex(hex_color: str) -> float:
+    r, g, b = parse_hex_color(hex_color)
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+
+
+def _hex_contrast_ratio(hex_a: str, hex_b: str) -> float:
+    la = _rel_luma_hex(hex_a)
+    lb = _rel_luma_hex(hex_b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _adopt_blueprint_palette(base_palette: dict[str, Any], drive_blueprint: Optional[dict[str, Any]]) -> tuple[dict[str, Any], bool]:
+    """Merge contrast-safe measured hex colors from drive_blueprint into the renderer palette."""
+    merged = dict(base_palette or {})
+    if not drive_blueprint or not isinstance(drive_blueprint, dict):
+        return merged, False
+    mapped = ((drive_blueprint.get("dominant_palette") or {}).get("mapped_palette")) or {}
+    if not isinstance(mapped, dict):
+        return merged, False
+    adopted = False
+    for key in ("bg", "primary", "secondary", "text", "accent"):
+        val = str(mapped.get(key) or "").strip()
+        if _HEX_COLOR_RE.match(val):
+            merged[key] = val.upper()
+            adopted = True
+    if adopted:
+        bg_hex = str(merged.get("bg") or "#0D0B0E")
+        text_hex = str(merged.get("text") or "#F8F3EA")
+        if _hex_contrast_ratio(bg_hex, text_hex) < 4.5:
+            merged["text"] = "#141216" if _rel_luma_hex(bg_hex) > 0.6 else "#F8F3EA"
+    return merged, adopted
+
+
+def _build_blueprint_cut_schedule(
+    shots: list[dict],
+    blueprint: Optional[dict[str, Any]],
+    beats: list[float],
+    hook_duration: float,
+    min_shot_sec: float = 0.85,
+    max_segments: int = 12,
+) -> list[dict]:
+    """Schedule scene cuts from measured viral/drive blueprint timestamps without copying reference total duration."""
+    if not shots:
+        return []
+    if not blueprint or not isinstance(blueprint, dict):
+        return snap_shots_to_beats(shots, beats, hook_duration)
+
+    raw_cuts = [float(t) for t in (blueprint.get("cut_timestamps") or []) if isinstance(t, (int, float))]
+    raw_cuts = sorted(t for t in raw_cuts if t > 0.25)
+    ref_cpm = float(blueprint.get("cuts_per_min") or 0.0)
+    ref_avg_shot = float(blueprint.get("avg_shot_duration_sec") or 0.0)
+
+    if not raw_cuts and ref_cpm < 6.0:
+        return snap_shots_to_beats(shots, beats, hook_duration)
+
+    # Preserve measured cadence inside the song's own hook_duration (NEVER mirror ref total duration).
+    target_cuts: list[float] = []
+    if raw_cuts:
+        ref_dur = float(blueprint.get("analyzed_duration_sec") or blueprint.get("duration_sec") or (raw_cuts[-1] + max(1.0, ref_avg_shot)))
+        boundaries = [0.0, *raw_cuts, max(raw_cuts[-1] + 0.5, ref_dur)]
+        intervals = [max(min_shot_sec, boundaries[i + 1] - boundaries[i]) for i in range(len(boundaries) - 1)]
+        cursor = 0.0
+        idx = 0
+        while len(target_cuts) < max_segments - 1:
+            step = intervals[idx % len(intervals)]
+            cursor += step
+            if cursor >= hook_duration - min_shot_sec:
+                break
+            target_cuts.append(round(cursor, 3))
+            idx += 1
+    else:
+        step = clamp(ref_avg_shot if ref_avg_shot > 0 else (60.0 / max(6.0, ref_cpm)), min_shot_sec, 3.5)
+        cursor = step
+        while cursor < hook_duration - min_shot_sec and len(target_cuts) < max_segments - 1:
+            target_cuts.append(round(cursor, 3))
+            cursor += step
+
+    if not target_cuts:
+        return snap_shots_to_beats(shots, beats, hook_duration)
+
+    # Lightly snap cuts (+/- 0.20s) to nearby audio beats while maintaining min_shot_sec spacing.
+    starts = [0.0]
+    for raw_t in target_cuts:
+        lo = starts[-1] + min_shot_sec
+        hi = hook_duration - min_shot_sec
+        if lo > hi:
+            break
+        ideal = clamp(raw_t, lo, hi)
+        near = [b for b in beats if abs(b - ideal) <= 0.20 and lo <= b <= hi]
+        chosen = min(near, key=lambda b: abs(b - ideal)) if near else ideal
+        starts.append(round(chosen, 3))
+
+    scheduled: list[dict] = []
+    n_orig = len(shots)
+    for i, start in enumerate(starts):
+        end = hook_duration if i == len(starts) - 1 else starts[i + 1]
+        base = dict(shots[i % n_orig])
+        base.update(
+            {
+                "index": i + 1,
+                "base_shot_idx": i % n_orig,
+                "start_sec": round(start, 3),
+                "end_sec": round(end, 3),
+                "duration_sec": round(end - start, 3),
+                "blueprint_paced": True,
+            }
+        )
+        scheduled.append(base)
+    return scheduled
+
+
 def _cover_crop(img: Image.Image, target_w: int, target_h: int) -> Image.Image:
     rgb = img.convert("RGB")
     sw, sh = rgb.size
@@ -795,6 +910,7 @@ def _prepare_artwork_scenes(
     source_counts: dict[str, int] = {}
     used_external_ids: set[str] = set()
     museum_cache: dict[str, list[tuple[Image.Image, str]]] = {}
+    prepared_base_shots: dict[int, tuple[Image.Image, str, str, Optional[Image.Image], str]] = {}
 
     def bump(tag: str) -> None:
         source_counts[tag] = source_counts.get(tag, 0) + 1
@@ -805,6 +921,40 @@ def _prepare_artwork_scenes(
         insert_raw: Optional[Image.Image] = None
         insert_source = ""
         query = _build_editorial_query(shot, creative_plan)
+        base_idx = shot.get("base_shot_idx")
+        reused_base = prepared_base_shots.get(int(base_idx)) if isinstance(base_idx, int) else None
+        if reused_base is not None:
+            base_img, base_src_name, base_bg_source, base_insert_raw, base_insert_source = reused_base
+            scene_entry: dict[str, Any] = {
+                "index": shot["index"],
+                "kind": "image",
+                "src": f"media/{base_src_name}",
+                "start_sec": shot["start_sec"],
+                "end_sec": shot["end_sec"],
+                "duration_sec": shot["duration_sec"],
+                "camera_motion": shot.get("camera_motion", "zoom_in"),
+                "assetSource": f"{base_bg_source}:blueprint_cut",
+            }
+            if use_collage:
+                cutout_shape = CUTOUT_SHAPES[idx % len(CUTOUT_SHAPES)]
+                scene_frame_style = frame_style if frame_style in FRAME_STYLES else FRAME_STYLES[idx % len(FRAME_STYLES)]
+                iw, ih = _insert_dimensions(vw, vh, cutout_shape)
+                if base_insert_raw is not None:
+                    insert_img = _prepare_collage_insert_image(base_insert_raw, iw, ih, palette, idx, secondary_crop=True)
+                    combined_source = f"{base_bg_source}+{base_insert_source}:cut"
+                else:
+                    insert_img = _prepare_collage_insert_image(base_img, iw, ih, palette, idx, secondary_crop=True)
+                    combined_source = f"{base_bg_source}+detail_plate:cut"
+                insert_name = f"insert_{idx}.jpg"
+                insert_img.save(media_dir / insert_name, format="JPEG", quality=90)
+                scene_entry["foregroundSrc"] = f"media/{insert_name}"
+                scene_entry["cutoutShape"] = cutout_shape
+                scene_entry["frameStyle"] = scene_frame_style
+                scene_entry["parallaxFactor"] = round(1.36 + (idx % 3) * 0.09, 2)
+                scene_entry["accentLabel"] = f"PLATE {ROMAN_NUMERALS[idx % len(ROMAN_NUMERALS)]}"
+                scene_entry["assetSource"] = combined_source
+            scenes.append(scene_entry)
+            continue
 
         # 1. Primary background plane: Cloudflare FLUX (enriched for archival collage depth)
         if cf_account_id and cf_api_token:
@@ -905,8 +1055,10 @@ def _prepare_artwork_scenes(
         out_name = f"scene_{idx}.jpg"
         img.save(media_dir / out_name, format="JPEG", quality=92)
         bump(bg_source)
+        if isinstance(base_idx, int):
+            prepared_base_shots[int(base_idx)] = (img, out_name, bg_source, insert_raw, insert_source)
 
-        scene_entry: dict[str, Any] = {
+        scene_entry = {
             "index": shot["index"],
             "kind": "image",
             "src": f"media/{out_name}",
@@ -1033,6 +1185,8 @@ def run(
     props_out_path: Path = Path("output/remotion_props.json"),
     render_config: Optional[dict[str, Any]] = None,
     reuse_existing_media: bool = False,
+    drive_blueprint: Optional[dict[str, Any]] = None,
+    viral_blueprint: Optional[dict[str, Any]] = None,
 ) -> dict:
     """Prepare media assets & word-synced props and render output/reel.mp4 with Remotion."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1058,7 +1212,16 @@ def run(
     paper_texture_opacity = max(0.0, min(0.45, _cfg_num(rcfg, "paper_texture_opacity", 0.20)))
     unsplash_key = os.getenv("UNSPLASH_ACCESS_KEY", "").strip()
     pexels_key = os.getenv("PEXELS_API_KEY", "").strip()
-    palette = dict(creative_plan.get("color_palette") or {})
+    palette, palette_adopted = _adopt_blueprint_palette(dict(creative_plan.get("color_palette") or {}), drive_blueprint)
+    plan_for_render = {**creative_plan, "color_palette": palette}
+    pacing_bp = viral_blueprint or drive_blueprint
+    pacing_cpm = float((pacing_bp or {}).get("cuts_per_min") or 0.0)
+    if pacing_cpm >= 28.0:
+        cross_dissolve_sec = min(cross_dissolve_sec, 0.20)
+    elif pacing_cpm >= 18.0:
+        cross_dissolve_sec = min(cross_dissolve_sec, 0.30)
+    if palette_adopted:
+        print(f"[renderer] Adopted measured Drive blueprint palette: {palette}")
 
     # 1. Master audio (reuse pre-mastered WAV if main.py already ran it before lyric_sync)
     if mastered_audio_path and mastered_audio_path.exists():
@@ -1069,10 +1232,26 @@ def run(
         mastered_wav = tmp_dir / "hook_mastered.wav"
         hook_duration = master_audio(raw_audio, creative_plan.get("audio_mode", "original"), mastered_wav)
 
-    # 2. Detect beats & snap scene cuts
+    # 2. Detect beats & schedule scene cuts (executing viral/drive blueprint cadence when available)
     beats, beat_source = detect_beats(mastered_wav, hook_duration)
-    shots = snap_shots_to_beats(creative_plan["shots"], beats, hook_duration)
+    if pacing_bp:
+        shots = _build_blueprint_cut_schedule(creative_plan["shots"], pacing_bp, beats, hook_duration)
+        print(
+            f"[renderer] Scheduled {len(shots)} blueprint-paced segment(s) "
+            f"(source={'viral' if viral_blueprint else 'drive'}, ref_cpm={pacing_cpm:.1f}, dissolve={cross_dissolve_sec:.2f}s)."
+        )
+    else:
+        shots = snap_shots_to_beats(creative_plan["shots"], beats, hook_duration)
     creative_plan["shots"] = shots
+    blueprint_sig = json.dumps(
+        {
+            "drive_src": (drive_blueprint or {}).get("source_video"),
+            "viral_src": (viral_blueprint or {}).get("source_video"),
+            "cuts": [s["start_sec"] for s in shots],
+            "bg": palette.get("bg"),
+        },
+        sort_keys=True,
+    )
 
     fps = max(24, min(60, int(os.getenv("REEL_FPS", "30") or 30)))
     outro_dur = max(1.0, min(2.4, _cfg_num(rcfg, "outro_duration_sec", float(creative_plan.get("outro_duration_sec") or 1.4))))
@@ -1109,6 +1288,7 @@ def run(
         files_ok = (
             meta.get("aspect_mode") == aspect_mode
             and meta.get("asset_mode", DEFAULT_ASSET_MODE) == asset_mode
+            and meta.get("blueprint_sig") == blueprint_sig
             and len(cached_scenes) == len(shots)
             and audio_m4a.exists()
             and paper_ok
@@ -1147,7 +1327,7 @@ def run(
             media_dir,
             cross_dissolve_sec=cross_dissolve_sec,
             asset_mode=asset_mode,
-            creative_plan=creative_plan,
+            creative_plan=plan_for_render,
             frame_style=frame_style,
             unsplash_key=unsplash_key,
             pexels_key=pexels_key,
@@ -1157,7 +1337,7 @@ def run(
         else:
             scenes, visual_source = _prepare_artwork_scenes(
                 shots,
-                creative_plan,
+                plan_for_render,
                 cf_account_id,
                 cf_api_token,
                 vw,
@@ -1176,6 +1356,7 @@ def run(
                 "aspect_mode": aspect_mode,
                 "asset_mode": asset_mode,
                 "frame_style": frame_style,
+                "blueprint_sig": blueprint_sig,
                 "paper_texture_src": paper_texture_src,
                 "total_dur": round(total_dur, 3),
                 "visual_source": visual_source,
@@ -1235,6 +1416,8 @@ def run(
         "paperTextureOpacity": round(paper_texture_opacity, 3),
         "frameStyle": frame_style,
         "enableCollageFrames": bool(asset_mode == "collage_editorial"),
+        "driveBlueprint": drive_blueprint,
+        "viralBlueprint": viral_blueprint,
         "beats": beats,
         "scenes": scenes,
         "phrases": phrases,
@@ -1279,5 +1462,9 @@ def run(
         "asset_mode": asset_mode,
         "frame_style": frame_style,
         "paper_texture_src": paper_texture_src,
+        "drive_blueprint_used": bool(drive_blueprint),
+        "viral_blueprint_used": bool(viral_blueprint),
+        "blueprint_palette_adopted": bool(palette_adopted),
+        "scheduled_shot_count": len(shots),
         "props_path": str(props_out_path),
     }

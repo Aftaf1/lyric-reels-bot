@@ -44,6 +44,7 @@ from agents import (
     viral_scout,
 )
 from agents.utils import env_bool, load_json, save_json, write_utf8_text
+import reference_blueprint
 from utils.alerts import send_alert
 from utils.loop_guard import check_bootcamp_guard, record_bootcamp_outcome
 from utils.posted_history import (
@@ -232,6 +233,44 @@ def _write_github_step_summary(
         f"- **Blind Parity (`indistinguishable_from_reference`):** `{parity_ok}` (must be `True`)",
         f"- **Reference Videos Synthesized:** `{master_playbook.get('source_count', 0)}` (`{master_playbook.get('synthesis_source', 'baseline')}`)",
         "",
+        "### Reference Blueprint Diff Gate (`drive_blueprint.json` + `viral_blueprint.json`)",
+    ]
+    bp_diff = best_vision.get("blueprint_diff") or {}
+    d_diff = bp_diff.get("drive_diff") or {}
+    v_diff = bp_diff.get("viral_diff") or {}
+    dm = d_diff.get("metrics") or {}
+    vm = v_diff.get("metrics") or {}
+    lines.append(
+        f"- **Gate Status:** `checked={bp_diff.get('checked', False)}`, "
+        f"`gate_passed={bp_diff.get('gate_passed', False)}`, "
+        f"`structural_failed={bp_diff.get('structural_failed', False)}`, "
+        f"`score_cap={bp_diff.get('score_cap')}`"
+    )
+    if d_diff.get("available"):
+        lines.append(
+            f"- **Drive Blueprint Diff:** `passed={d_diff.get('passed')}` | `sim={d_diff.get('structural_similarity')}` | "
+            f"`cuts_per_min={dm.get('rendered_cuts_per_min')} vs {dm.get('ref_cuts_per_min')}` | "
+            f"`avg_shot={dm.get('rendered_avg_shot_sec')}s vs {dm.get('ref_avg_shot_sec')}s` | "
+            f"`motion_corr={dm.get('motion_curve_corr')}`"
+        )
+    else:
+        lines.append("- **Drive Blueprint Diff:** `unavailable` — WARNING: no extracted Drive blueprint MP4.")
+    if v_diff.get("available"):
+        lines.append(
+            f"- **Viral Blueprint Diff:** `passed={v_diff.get('passed')}` | `sim={v_diff.get('structural_similarity')}` | "
+            f"`cuts_per_min={vm.get('rendered_cuts_per_min')} vs {vm.get('ref_cuts_per_min')}` | "
+            f"`avg_shot={vm.get('rendered_avg_shot_sec')}s vs {vm.get('ref_avg_shot_sec')}s` | "
+            f"`motion_corr={vm.get('motion_curve_corr')}`"
+        )
+    else:
+        lines.append(
+            "- **Viral Blueprint Diff:** `unavailable` (`passed=False`) — "
+            "WARNING: trending cache empty/missing; viral parity cannot pass silently."
+        )
+    for bw in (bp_diff.get("warnings") or []):
+        lines.append(f"- **Blueprint Warning:** {bw}")
+    lines.extend([
+        "",
         "### Synthesized Traits Used (`data/master_playbook.json`)",
         f"- **Framing:** {traits.get('framing', 'full_9_16')}",
         f"- **Pacing:** target cut `{pacing.get('target_avg_cut_sec', 'n/a')}s`, cross-dissolve `{pacing.get('cross_dissolve_sec', 'n/a')}s`",
@@ -241,7 +280,7 @@ def _write_github_step_summary(
         "### Render & Vision Retry History",
         "| Attempt | Score | Blind Parity | Approved | Source | Hard Failures |",
         "| --- | --- | --- | --- | --- | --- |",
-    ]
+    ])
     for vh in vision_history:
         hf_count = len(vh.get("hard_failures") or [])
         lines.append(
@@ -438,6 +477,45 @@ def main() -> int:
             trending_video_meta["missing_reason"] = raw_reason
             print(f"[main] WARNING: Trending Reel cache unavailable for Viral/Retention Parity: {raw_reason}")
 
+        # 1b-ii. Programmatic Reference Blueprint Extraction (zero paid APIs: ffmpeg/OpenCV/Pillow)
+        drive_blueprint_path = output_dir / "drive_blueprint.json"
+        viral_blueprint_path = output_dir / "viral_blueprint.json"
+        drive_blueprint: dict[str, Any] | None = None
+        viral_blueprint: dict[str, Any] | None = None
+        for ref_cand in reference_videos:
+            rp = Path(ref_cand)
+            if rp.exists() and rp.stat().st_size > 20_000:
+                try:
+                    extracted = reference_blueprint.extract_blueprint(
+                        rp,
+                        out_json=drive_blueprint_path,
+                        role="drive",
+                    )
+                    if int(extracted.get("frames_sampled") or 0) > 0:
+                        drive_blueprint = extracted
+                        break
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[main] Drive blueprint extraction failed for {rp.name}: {exc}")
+        if drive_blueprint is None:
+            print("[main] WARNING: drive_blueprint.json could not be extracted (no readable Drive reference MP4).")
+
+        if trending_video_path and trending_video_path.exists() and trending_video_path.stat().st_size > 20_000:
+            try:
+                extracted_v = reference_blueprint.extract_blueprint(
+                    trending_video_path,
+                    out_json=viral_blueprint_path,
+                    role="viral",
+                )
+                if int(extracted_v.get("frames_sampled") or 0) > 0:
+                    viral_blueprint = extracted_v
+            except Exception as exc:  # noqa: BLE001
+                print(f"[main] Viral blueprint extraction failed for {trending_video_path.name}: {exc}")
+        if viral_blueprint is None:
+            print(
+                "[main] WARNING: viral_blueprint.json unavailable — viral parity will NOT pass silently "
+                f"({trending_video_meta.get('missing_reason', 'trending cache empty/missing')})."
+            )
+
         # 1c. Optional individual reference URL/video analyzer
         analyzer_result = viral_analyzer.run(
             references_dir=references_dir,
@@ -596,6 +674,8 @@ def main() -> int:
                     props_out_path=cand_props,
                     render_config=render_config,
                     reuse_existing_media=(r_attempt > 1),
+                    drive_blueprint=drive_blueprint,
+                    viral_blueprint=viral_blueprint,
                 )
 
                 vision_result = critic.run_vision_critic(
@@ -617,6 +697,8 @@ def main() -> int:
                     style_target_score=STYLE_PARITY_MIN_SCORE,
                     viral_target_score=VIRAL_PARITY_MIN_SCORE,
                     track_info=track_info,
+                    drive_blueprint=drive_blueprint,
+                    viral_blueprint=viral_blueprint,
                 )
             except Exception as exc:  # noqa: BLE001
                 if r_attempt == 1 or not best:
@@ -792,9 +874,14 @@ def main() -> int:
             and float(viral_score_val) >= VIRAL_PARITY_MIN_SCORE
             and (viral_obj.get("passed") is not False)
         )
+        bp_diff_final = best_vision.get("blueprint_diff") or {}
+        blueprint_gate_ok = not bool(bp_diff_final.get("structural_failed")) and not (
+            bool(bp_diff_final.get("checked")) and bool(bp_diff_final.get("block_blind_parity"))
+        )
         vision_gate_ok = (
             ref_videos_synthesized >= 1
             and bool(best_vision.get("approved"))
+            and blueprint_gate_ok
             and float(best_vision.get("score") or 0.0) >= VISION_TARGET_SCORE
             and style_gate_ok
             and viral_gate_ok
@@ -1096,6 +1183,9 @@ def main() -> int:
             "gate_status": gate_status,
             "gate_reason": gate_reason,
             "master_playbook_source_count": int(master_playbook.get("source_count") or 0),
+            "drive_blueprint_path": str(drive_blueprint_path) if drive_blueprint else "",
+            "viral_blueprint_path": str(viral_blueprint_path) if viral_blueprint else "",
+            "blueprint_diff": best_vision.get("blueprint_diff") or {},
             "viral_scout": scout_summary,
             "analyzer": analyzer_result,
             "track": {k: v for k, v in track_info.items() if k != "raw_audio_path"},

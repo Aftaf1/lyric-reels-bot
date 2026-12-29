@@ -330,6 +330,9 @@ RENDER_CONFIG_BOUNDS: dict[str, tuple[float, float]] = {
     "hook_micro_duration_sec": (1.2, 2.4),
 }
 
+# Cosmetic CSS-style knobs stripped when structural blueprint diff fails so tweaks cannot fake parity.
+COSMETIC_ONLY_CONFIG_KEYS = frozenset({"grain_strength", "vignette_strength", "ken_burns_zoom"})
+
 
 def sanitize_config_patch(raw_patch: object) -> dict:
     if not isinstance(raw_patch, dict):
@@ -1240,6 +1243,8 @@ def run_vision_critic(
     trending_video_meta: dict | None = None,
     style_target_score: float = STYLE_PARITY_MIN_SCORE,
     viral_target_score: float = VIRAL_PARITY_MIN_SCORE,
+    drive_blueprint: dict | None = None,
+    viral_blueprint: dict | None = None,
 ) -> dict:
     """Real multimodal Video & Vision Critic evaluating overall video via Gemini File API (with dense 8-12 keyframe fallback)."""
     # Lock thresholds so callers can never relax them below the configured floor.
@@ -1248,6 +1253,7 @@ def run_vision_critic(
     viral_target_score = max(VIRAL_PARITY_MIN_SCORE, float(viral_target_score))
     import os
     from PIL import Image
+    import reference_blueprint
     from agents.utils import (
         extract_json_object,
         gemini_model_candidates,
@@ -1280,6 +1286,87 @@ def run_vision_critic(
     target_files: list[str] = []
     code_edit_instructions = ""
     score_caps: list[float] = []
+
+    # 0. Programmatic Side-by-Side Reference Blueprint Diff Gate (runs BEFORE Vision Critic)
+    active_drive_bp = drive_blueprint
+    active_viral_bp = viral_blueprint
+    if active_drive_bp is None and reference_videos:
+        for ref_p in reference_videos:
+            cand_p = Path(ref_p)
+            if cand_p.exists() and cand_p.stat().st_size > 20_000:
+                try:
+                    extracted = reference_blueprint.extract_blueprint(
+                        cand_p,
+                        out_json=out_frames_dir / "drive_blueprint.json",
+                        role="drive",
+                    )
+                    if int(extracted.get("frames_sampled") or 0) > 0:
+                        active_drive_bp = extracted
+                        break
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[critic] Drive blueprint extraction skipped ({exc}).")
+    if active_viral_bp is None and trending_video_path:
+        t_cand = Path(trending_video_path)
+        if t_cand.exists() and t_cand.stat().st_size > 20_000:
+            try:
+                extracted = reference_blueprint.extract_blueprint(
+                    t_cand,
+                    out_json=out_frames_dir / "viral_blueprint.json",
+                    role="viral",
+                )
+                if int(extracted.get("frames_sampled") or 0) > 0:
+                    active_viral_bp = extracted
+            except Exception as exc:  # noqa: BLE001
+                print(f"[critic] Viral blueprint extraction skipped ({exc}).")
+
+    if active_drive_bp is not None or active_viral_bp is not None:
+        blueprint_diff = reference_blueprint.evaluate_blueprint_diff_gate(
+            video_path,
+            active_drive_bp,
+            active_viral_bp,
+            out_dir=out_frames_dir,
+        )
+    else:
+        bp_warnings = []
+        if not active_viral_bp:
+            bp_warnings.append("viral_blueprint.json missing — viral parity cannot pass silently (cache empty/missing).")
+        blueprint_diff = {
+            "checked": False,
+            "gate_passed": False,
+            "structural_failed": False,
+            "block_blind_parity": False,
+            "score_cap": None,
+            "drive_available": False,
+            "viral_available": False,
+            "drive_diff": {"label": "drive", "available": False, "passed": False, "metrics": {}, "failures": [], "structural_similarity": 0.0},
+            "viral_diff": {"label": "viral", "available": False, "passed": False, "metrics": {}, "failures": [], "structural_similarity": 0.0},
+            "failures": [],
+            "warnings": bp_warnings,
+        }
+
+    drive_bp_diff = blueprint_diff.get("drive_diff") or {}
+    viral_bp_diff = blueprint_diff.get("viral_diff") or {}
+    if blueprint_diff.get("structural_failed"):
+        if drive_bp_diff.get("available") and not drive_bp_diff.get("passed"):
+            penalties.append("BLUEPRINT_DRIVE_DIFF_FAILED")
+        if viral_bp_diff.get("available") and not viral_bp_diff.get("passed"):
+            penalties.append("BLUEPRINT_VIRAL_DIFF_FAILED")
+        for bf in (blueprint_diff.get("failures") or []):
+            hard_failures.append(f"Blueprint Diff FAILED: {bf}")
+            issues.append(f"Blueprint Diff FAILED: {bf}")
+        if blueprint_diff.get("score_cap") is not None:
+            score_caps.append(float(blueprint_diff["score_cap"]))
+        needs_code_edit = True
+        for tf in ("remotion/src/LyricReel.tsx", "agents/renderer.py"):
+            if tf not in target_files:
+                target_files.append(tf)
+        code_edit_instructions += (
+            " Fix structural blueprint mismatch (cut_timestamps/cuts_per_min, avg_shot_duration_sec, "
+            "motion_energy_curve, dominant palette luminance/contrast, or text_zone_ratio) in renderer/Remotion — "
+            "do NOT rely on cosmetic grain_strength, vignette_strength, or ken_burns_zoom tweaks."
+        )
+    elif blueprint_diff.get("checked") and blueprint_diff.get("score_cap") is not None:
+        score_caps.append(float(blueprint_diff["score_cap"]))
 
     # 1. Deterministic hard checks
     if aspect_mode != "full_9_16" or lb_detected:
@@ -1771,10 +1858,23 @@ def run_vision_critic(
         style_caps.append(6.8)
     if (has_collage_layering is False or has_mixed_font_typo is False) and not (flat_broll_flagged or static_subtitles_flagged):
         style_caps.append(7.5)
+    if drive_bp_diff.get("available") and not drive_bp_diff.get("passed"):
+        style_caps.append(float(drive_bp_diff.get("score_cap") or 6.2))
     if not selected_ref_paths and not video_evaluation_used and gemini_api_key:
         style_caps.append(7.5)
     if style_caps:
         style_parity_score = min(style_parity_score, min(style_caps))
+
+    if blueprint_diff.get("structural_failed"):
+        # Strip cosmetic CSS knobs so grain/vignette/ken_burns tweaks cannot fake parity.
+        for cosmetic_key in COSMETIC_ONLY_CONFIG_KEYS:
+            config_patch.pop(cosmetic_key, None)
+        indistinguishable_from_reference = False
+    elif blueprint_diff.get("checked") and blueprint_diff.get("block_blind_parity"):
+        indistinguishable_from_reference = False
+
+    drive_bp_failed = bool(drive_bp_diff.get("available") and not drive_bp_diff.get("passed"))
+    viral_bp_failed = bool(viral_bp_diff.get("available") and not viral_bp_diff.get("passed"))
 
     reference_parity_used = video_evaluation_used or image_to_image_used
     style_parity_passed = (
@@ -1783,6 +1883,7 @@ def run_vision_critic(
         and blind_parity_checked
         and (not flat_broll_flagged)
         and (not static_subtitles_flagged)
+        and (not drive_bp_failed)
         and (has_collage_layering is not False)
         and (has_mixed_font_typo is not False)
         and (style_parity_score >= style_target_score)
@@ -1812,8 +1913,12 @@ def run_vision_critic(
 
     viral_checked = bool(viral_retention_parity.get("checked"))
     viral_score: float | None = viral_retention_parity.get("score")
+    if viral_bp_failed and viral_score is not None:
+        viral_score = min(float(viral_score), float(viral_bp_diff.get("score_cap") or 6.2))
+        viral_retention_parity["score"] = viral_score
     viral_passed = bool(
         viral_retention_parity.get("passed")
+        and (not viral_bp_failed)
         and (viral_score is not None and float(viral_score) >= viral_target_score)
     )
     viral_retention_parity["passed"] = viral_passed
@@ -1853,7 +1958,7 @@ def run_vision_critic(
         elif not indistinguishable_from_reference:
             score = min(score, round(max(0.0, target_score - 0.1), 1))
 
-    # Apply strict hard-cap ceilings (<= 7.0 lyric mismatch/garble, <= 6.5 flat B-roll, <= 6.8 static subtitles, <= 7.5 missing refs/layering).
+    # Apply strict hard-cap ceilings (<= 6.2 blueprint diff fail, <= 7.0 lyric mismatch/garble, <= 6.5 flat B-roll, <= 6.8 static subtitles, <= 7.5 missing refs/layering).
     if score_caps:
         score = min(score, min(score_caps))
         indistinguishable_from_reference = False
@@ -1868,6 +1973,8 @@ def run_vision_critic(
         and style_parity_passed
         and (style_parity_score >= style_target_score)
         and ((not viral_checked) or (viral_passed and viral_score is not None and float(viral_score) >= viral_target_score))
+        and (not blueprint_diff.get("structural_failed"))
+        and (not (blueprint_diff.get("checked") and blueprint_diff.get("block_blind_parity")))
         and (not audio_lyric_check.get("failed"))
         and (not flat_broll_flagged)
         and (not static_subtitles_flagged)
@@ -1881,6 +1988,30 @@ def run_vision_critic(
         "real_references_synthesized": {
             "passed": ref_videos_synthesized >= 1,
             "detail": f"reference_videos_synthesized={ref_videos_synthesized} (need >= 1)",
+        },
+        "drive_blueprint_diff": {
+            "passed": bool(drive_bp_diff.get("available") and drive_bp_diff.get("passed")),
+            "detail": (
+                f"sim={drive_bp_diff.get('structural_similarity')}, "
+                f"cpm={((drive_bp_diff.get('metrics') or {}).get('rendered_cuts_per_min'))} vs "
+                f"{((drive_bp_diff.get('metrics') or {}).get('ref_cuts_per_min'))}, "
+                f"motion_corr={((drive_bp_diff.get('metrics') or {}).get('motion_curve_corr'))}"
+                if drive_bp_diff.get("available")
+                else "drive_blueprint.json unavailable (not run on dummy/missing ref)"
+            ),
+            "advisory": (not drive_bp_diff.get("available")) and (not blueprint_diff.get("checked")),
+        },
+        "viral_blueprint_diff": {
+            "passed": bool(viral_bp_diff.get("available") and viral_bp_diff.get("passed")),
+            "detail": (
+                f"sim={viral_bp_diff.get('structural_similarity')}, "
+                f"cpm={((viral_bp_diff.get('metrics') or {}).get('rendered_cuts_per_min'))} vs "
+                f"{((viral_bp_diff.get('metrics') or {}).get('ref_cuts_per_min'))}, "
+                f"motion_corr={((viral_bp_diff.get('metrics') or {}).get('motion_curve_corr'))}"
+                if viral_bp_diff.get("available")
+                else "viral_blueprint.json missing — viral parity cannot pass silently"
+            ),
+            "advisory": not viral_bp_diff.get("available"),
         },
         "style_parity": {
             "passed": style_parity_passed,
@@ -1996,6 +2127,7 @@ def run_vision_critic(
         "viral_retention_score": viral_score,
         "style_parity": style_parity,
         "viral_retention_parity": viral_retention_parity,
+        "blueprint_diff": blueprint_diff,
         "target_score": target_score,
         "style_target_score": style_target_score,
         "viral_target_score": viral_target_score,
@@ -2238,6 +2370,36 @@ def format_critic_report(
                 lines.append(f"  - [viral] {vk}: {vv}/10")
         else:
             lines.append(f"Viral/Retention Parity (vs. trending Reel slice): n/a ({vp.get('notes') or 'no cached trending Reel slice'})")
+        bp_diff = post_render.get("blueprint_diff") or {}
+        if bp_diff:
+            d_diff = bp_diff.get("drive_diff") or {}
+            v_diff = bp_diff.get("viral_diff") or {}
+            dm = d_diff.get("metrics") or {}
+            vm = v_diff.get("metrics") or {}
+            lines.append(
+                f"Blueprint Diff Gate: checked={bp_diff.get('checked')} gate_passed={bp_diff.get('gate_passed')} "
+                f"structural_failed={bp_diff.get('structural_failed')} score_cap={bp_diff.get('score_cap')}"
+            )
+            if d_diff.get("available"):
+                lines.append(
+                    f"  - [blueprint:drive] passed={d_diff.get('passed')} sim={d_diff.get('structural_similarity')} "
+                    f"cpm={dm.get('rendered_cuts_per_min')} vs {dm.get('ref_cuts_per_min')} "
+                    f"avg_shot={dm.get('rendered_avg_shot_sec')}s vs {dm.get('ref_avg_shot_sec')}s "
+                    f"motion_corr={dm.get('motion_curve_corr')}"
+                )
+            else:
+                lines.append("  - [blueprint:drive] unavailable")
+            if v_diff.get("available"):
+                lines.append(
+                    f"  - [blueprint:viral] passed={v_diff.get('passed')} sim={v_diff.get('structural_similarity')} "
+                    f"cpm={vm.get('rendered_cuts_per_min')} vs {vm.get('ref_cuts_per_min')} "
+                    f"avg_shot={vm.get('rendered_avg_shot_sec')}s vs {vm.get('ref_avg_shot_sec')}s "
+                    f"motion_corr={vm.get('motion_curve_corr')}"
+                )
+            else:
+                lines.append("  - [blueprint:viral] unavailable (viral parity cannot pass silently)")
+            for bw in (bp_diff.get("warnings") or []):
+                lines.append(f"  - [blueprint:warning] {bw}")
         lines.append(f"Reference Videos Synthesized: {post_render.get('reference_videos_synthesized', 'n/a')} (need >= 1)")
         lines.append(f"Blind Parity (indistinguishable_from_reference): {post_render.get('indistinguishable_from_reference')}")
         lines.append(f"Final Approved: {post_render.get('approved')}")

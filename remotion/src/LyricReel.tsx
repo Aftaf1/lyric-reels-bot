@@ -97,6 +97,32 @@ function nearestBeatPulse(t: number, beats: number[]): number {
   return x * x;
 }
 
+function sampleCurve(curve: number[] | undefined, t: number, totalDur: number, fallback: number): number {
+  if (!curve || curve.length === 0) return fallback;
+  if (curve.length === 1) return Number.isFinite(curve[0]) ? curve[0] : fallback;
+  const norm = Math.max(0, Math.min(1, t / Math.max(0.2, totalDur)));
+  const pos = norm * (curve.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(curve.length - 1, lo + 1);
+  const frac = pos - lo;
+  const a = Number.isFinite(curve[lo]) ? curve[lo] : fallback;
+  const b = Number.isFinite(curve[hi]) ? curve[hi] : a;
+  return a + (b - a) * frac;
+}
+
+function nearestCutImpulse(t: number, cutTimestamps: number[] | undefined): number {
+  if (!cutTimestamps || cutTimestamps.length === 0) return 0;
+  let best = 0;
+  for (let i = 0; i < cutTimestamps.length; i += 1) {
+    const dist = Math.abs(t - cutTimestamps[i]);
+    if (dist < 0.22) {
+      const x = 1 - dist / 0.22;
+      if (x * x > best) best = x * x;
+    }
+  }
+  return best;
+}
+
 const ParticleField: React.FC<{ accent: string; frame: number; fps: number; count: number }> = ({
   accent,
   frame,
@@ -460,6 +486,9 @@ const SceneLayer: React.FC<{
   isLast: boolean;
   beatPulse: number;
   kenBurnsZoom: number;
+  motionBoost?: number;
+  cutImpulse?: number;
+  lumaFactor?: number;
 }> = ({
   scene,
   frame,
@@ -476,9 +505,12 @@ const SceneLayer: React.FC<{
   isLast,
   beatPulse,
   kenBurnsZoom,
+  motionBoost = 0,
+  cutImpulse = 0,
+  lumaFactor = 1,
 }) => {
   const t = frame / fps;
-  const fade = Math.max(0.35, crossDissolveSec);
+  const fade = Math.max(0.14, crossDissolveSec);
   const startDraw = isFirst ? 0 : scene.start_sec - fade * 0.5;
   const endDraw = isLast ? scene.end_sec + 0.2 : scene.end_sec + fade * 0.5;
 
@@ -488,7 +520,7 @@ const SceneLayer: React.FC<{
 
   const localNorm = Math.min(1, Math.max(0, (t - startDraw) / Math.max(0.2, endDraw - startDraw)));
   const fadeIn = isFirst
-    ? interpolate(t, [0, 0.28], [0.92, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+    ? interpolate(t, [0, 0.22], [0.92, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
     : interpolate(t, [startDraw, startDraw + fade], [0, 1], {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
@@ -503,7 +535,8 @@ const SceneLayer: React.FC<{
       });
   const opacity = Math.min(fadeIn, fadeOut);
 
-  const zMax = Math.max(1.06, Math.min(1.26, kenBurnsZoom || 1.13));
+  const zMax = Math.max(1.06, Math.min(1.30, (kenBurnsZoom || 1.13) + Math.min(0.10, motionBoost * 0.14)));
+  const amp = 1 + Math.min(0.9, motionBoost * 1.4);
   const motion = scene.camera_motion || "zoom_in";
   let scale = interpolate(localNorm, [0, 1], [1.03, zMax]);
   let tx = 0;
@@ -515,23 +548,25 @@ const SceneLayer: React.FC<{
     scale = interpolate(localNorm, [0, 1], [zMax, 1.03]);
   } else if (motion === "pan_left") {
     scale = Math.max(1.12, zMax - 0.01);
-    tx = interpolate(localNorm, [0, 1], [2.4, -2.4]);
+    tx = interpolate(localNorm, [0, 1], [2.4 * amp, -2.4 * amp]);
   } else if (motion === "pan_right") {
     scale = Math.max(1.12, zMax - 0.01);
-    tx = interpolate(localNorm, [0, 1], [-2.4, 2.4]);
+    tx = interpolate(localNorm, [0, 1], [-2.4 * amp, 2.4 * amp]);
   } else if (motion === "tilt_up") {
     scale = Math.max(1.12, zMax - 0.01);
-    ty = interpolate(localNorm, [0, 1], [2.2, -2.2]);
+    ty = interpolate(localNorm, [0, 1], [2.2 * amp, -2.2 * amp]);
   } else if (motion === "drift_diagonal") {
     scale = interpolate(localNorm, [0, 1], [1.05, zMax]);
-    tx = interpolate(localNorm, [0, 1], [-1.8, 1.8]);
-    ty = interpolate(localNorm, [0, 1], [1.4, -1.4]);
+    tx = interpolate(localNorm, [0, 1], [-1.8 * amp, 1.8 * amp]);
+    ty = interpolate(localNorm, [0, 1], [1.4 * amp, -1.4 * amp]);
   }
-  rotX = interpolate(localNorm, [0, 1], [-0.8, 0.8]);
-  rotY = interpolate(localNorm, [0, 1], [motion === "pan_left" ? 1.2 : -1.0, motion === "pan_left" ? -1.2 : 1.0]);
-  scale += beatPulse * 0.018;
+  rotX = interpolate(localNorm, [0, 1], [-0.8 * amp, 0.8 * amp]);
+  rotY = interpolate(localNorm, [0, 1], [(motion === "pan_left" ? 1.2 : -1.0) * amp, (motion === "pan_left" ? -1.2 : 1.0) * amp]);
+  scale += beatPulse * 0.02 + cutImpulse * 0.032;
 
   const hasInsert = Boolean(enableCollageFrames && scene.foregroundSrc);
+  const brightBase = hasInsert ? 0.78 : 0.94;
+  const effBright = Math.max(0.58, Math.min(1.18, brightBase * lumaFactor + cutImpulse * 0.14));
 
   return (
     <AbsoluteFill style={{ opacity, backgroundColor: paletteBg, overflow: "hidden" }}>
@@ -540,7 +575,9 @@ const SceneLayer: React.FC<{
         style={{
           transform: `perspective(1400px) scale(${scale.toFixed(4)}) translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`,
           transformOrigin: "center center",
-          filter: hasInsert ? "contrast(1.06) brightness(0.78) saturate(0.84)" : undefined,
+          filter: hasInsert
+            ? `contrast(1.06) brightness(${effBright.toFixed(2)}) saturate(0.84)`
+            : `brightness(${effBright.toFixed(2)})`,
         }}
       >
         {scene.kind === "video" && scene.src ? (
@@ -562,7 +599,7 @@ const SceneLayer: React.FC<{
         <CollageInsertPlane
           scene={scene}
           localNorm={localNorm}
-          beatPulse={beatPulse}
+          beatPulse={beatPulse + cutImpulse * 0.45}
           accent={accent}
           textColor={textColor}
           bodyFontFamily={bodyFontFamily}
@@ -588,6 +625,9 @@ const PhraseTypography: React.FC<{
   delayFirstStartSec: number;
   wordGapEm: number;
   activeWordScale: number;
+  safeZoneLeftPct?: number;
+  safeZoneRightPct?: number;
+  verticalCenterPct?: number;
 }> = ({
   phrases,
   frame,
@@ -602,6 +642,9 @@ const PhraseTypography: React.FC<{
   delayFirstStartSec,
   wordGapEm,
   activeWordScale,
+  safeZoneLeftPct = 10,
+  safeZoneRightPct = 10,
+  verticalCenterPct = 50,
 }) => {
   const t = frame / fps;
 
@@ -648,19 +691,23 @@ const PhraseTypography: React.FC<{
   const nonLatin = hasNativeOverride || hasNonLatinScript(phrase.text);
   const scriptIndices = pickScriptAccentIndices(words, phrase.index || activeIndex);
 
-  // Subtle editorial offset inside safe frame so lyrics sit dynamically within artwork instead of flat centered subtitles
+  // Subtle editorial offset inside blueprint-measured safe frame instead of flat centered subtitles
   const alignCycle = activeIndex % 3;
   const alignJustify = alignCycle === 0 ? "center" : alignCycle === 1 ? "flex-start" : "flex-end";
   const textAlign = alignCycle === 0 ? "center" : alignCycle === 1 ? "left" : "right";
-  const padTop = alignCycle === 1 ? "10%" : alignCycle === 2 ? "0%" : "6%";
+  const bandShiftPct = Math.max(-18, Math.min(18, (verticalCenterPct - 50) * 0.75));
+  const cycleShiftPct = alignCycle === 1 ? 5 : alignCycle === 2 ? -3 : 1;
+  const padLeftPct = Math.max(7, Math.min(18, safeZoneLeftPct));
+  const padRightPct = Math.max(7, Math.min(18, safeZoneRightPct));
+  const padTop = `${Math.max(0, bandShiftPct + cycleShiftPct).toFixed(1)}%`;
 
   return (
     <AbsoluteFill
       style={{
         justifyContent: "center",
         alignItems: "center",
-        paddingLeft: "10%",
-        paddingRight: "10%",
+        paddingLeft: `${padLeftPct}%`,
+        paddingRight: `${padRightPct}%`,
         paddingTop: padTop,
         pointerEvents: "none",
       }}
@@ -896,12 +943,20 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
     props.fontPairing?.native_script_font,
   ]);
 
-  const palette = props.palette || {
+  const rawPalette = props.palette || {
     bg: "#0D0B0E",
     primary: "#B8944A",
     secondary: "#5B212A",
     text: "#F8F3EA",
     accent: "#E3C070",
+  };
+  const bpPal = props.driveBlueprint?.dominant_palette?.mapped_palette;
+  const palette = {
+    bg: bpPal?.bg || rawPalette.bg,
+    primary: bpPal?.primary || rawPalette.primary,
+    secondary: bpPal?.secondary || rawPalette.secondary,
+    text: bpPal?.text || rawPalette.text,
+    accent: bpPal?.accent || rawPalette.accent,
   };
 
   const hasNativeOverride = Boolean(props.fontPairing?.native_script_font);
@@ -919,7 +974,39 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const beatPulse = nearestBeatPulse(t, props.beats || []);
   const hookDur = Number(props.hookDurationSec) || 12;
   const outroDur = Number(props.outroDurationSec) || 1.5;
-  const crossDissolveSec = Math.max(0.35, Number(props.crossDissolveSec) || 0.6);
+
+  // Blueprint-driven pacing, motion energy, cut impulses, luminance breathing, and safe zones
+  const pacingBp = props.viralBlueprint || props.driveBlueprint;
+  const styleBp = props.driveBlueprint || props.viralBlueprint;
+  const bpCutsPerMin = Number(pacingBp?.cuts_per_min || 0);
+  const baseCrossDissolve = Math.max(0.14, Number(props.crossDissolveSec) || 0.6);
+  const crossDissolveSec =
+    bpCutsPerMin >= 28
+      ? Math.min(baseCrossDissolve, 0.22)
+      : bpCutsPerMin >= 18
+        ? Math.min(baseCrossDissolve, 0.34)
+        : baseCrossDissolve;
+
+  const activeMotionCurve =
+    (props.viralBlueprint?.motion_energy_curve && props.viralBlueprint.motion_energy_curve.length > 0
+      ? props.viralBlueprint.motion_energy_curve
+      : props.driveBlueprint?.motion_energy_curve) || [];
+  const motionEnergy = sampleCurve(activeMotionCurve, t, hookDur, 0.04);
+  const motionBoost = Math.max(0, Math.min(1.0, motionEnergy * 5.2));
+
+  const bpCutTimes = [
+    ...(pacingBp?.cut_timestamps || []),
+    ...(props.scenes || []).slice(1).map((s) => s.start_sec),
+  ];
+  const cutImpulse = nearestCutImpulse(t, bpCutTimes);
+
+  const lumaCurve = styleBp?.dominant_palette?.luminance_curve || [];
+  const avgLuma = Number(styleBp?.dominant_palette?.avg_luminance || 0);
+  const currLuma = sampleCurve(lumaCurve, t, hookDur, avgLuma || 0.32);
+  const lumaFactor = avgLuma > 0.04 ? Math.max(0.76, Math.min(1.24, currLuma / avgLuma)) : 1.0;
+
+  const safeZone = styleBp?.layout_safe_zones || props.viralBlueprint?.layout_safe_zones || {};
+
   const grainOpacity = Math.min(0.12, Math.max(0.02, (props.grainStrength ?? 0.06) * 0.9));
   const vignetteStrength = Math.min(0.75, Math.max(0.22, props.vignetteStrength ?? 0.42));
   const glowIntensity = Math.min(0.4, Math.max(0.02, props.glowIntensity ?? 0.16));
@@ -964,8 +1051,8 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       )
     : 0;
 
-  // Soft drifting light leak that swells gently across scene transitions
-  let transitionPulse = 0;
+  // Soft drifting light leak that swells gently across scene transitions & measured cut impulses
+  let transitionPulse = cutImpulse;
   for (let i = 1; i < (props.scenes || []).length; i += 1) {
     const dist = Math.abs(t - props.scenes[i].start_sec);
     if (dist < crossDissolveSec * 0.9) {
@@ -975,7 +1062,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   }
   const leakX = 50 + Math.sin(t * 0.38) * 34;
   const leakY = 36 + Math.cos(t * 0.27) * 24;
-  const effectiveLeak = Math.min(0.42, lightLeakOpacity * (0.65 + 0.95 * transitionPulse));
+  const effectiveLeak = Math.min(0.45, lightLeakOpacity * (0.65 + 1.05 * transitionPulse));
 
   const isLetterbox = props.aspectRatioMode === "letterbox_16_9";
   const isRotated = props.aspectRatioMode === "rotated_16_9";
@@ -1011,6 +1098,9 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
           isLast={idx === props.scenes.length - 1}
           beatPulse={beatPulse}
           kenBurnsZoom={kenBurnsZoom}
+          motionBoost={motionBoost}
+          cutImpulse={cutImpulse}
+          lumaFactor={lumaFactor}
         />
       ))}
 
@@ -1024,7 +1114,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       <AbsoluteFill
         style={{
           pointerEvents: "none",
-          background: `radial-gradient(ellipse 68% 54% at 50% 48%, ${hexToRgba(palette.accent, Math.min(0.45, glowIntensity + beatPulse * 0.07))} 0%, ${hexToRgba(palette.primary, glowIntensity * 0.36)} 46%, rgba(0,0,0,0) 78%)`,
+          background: `radial-gradient(ellipse 68% 54% at 50% 48%, ${hexToRgba(palette.accent, Math.min(0.45, glowIntensity + beatPulse * 0.07 + cutImpulse * 0.10))} 0%, ${hexToRgba(palette.primary, glowIntensity * 0.36)} 46%, rgba(0,0,0,0) 78%)`,
           mixBlendMode: "screen",
         }}
       />
@@ -1044,6 +1134,9 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
         delayFirstStartSec={isRotated && props.showRotateIcon ? 0.8 : 0}
         wordGapEm={wordGapEm}
         activeWordScale={activeWordScale}
+        safeZoneLeftPct={safeZone.left_pct}
+        safeZoneRightPct={safeZone.right_pct}
+        verticalCenterPct={safeZone.vertical_center_pct}
       />
 
       {/* Foreground depth plane: floating dust motes drifting across the text plane */}

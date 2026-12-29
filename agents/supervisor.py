@@ -105,6 +105,8 @@ RETRY_LIMIT_BOUNDS: dict[str, tuple[int, int]] = {
 
 MIN_REPEAT_FOR_TUNING = 2
 MIN_RUNS_BETWEEN_EDITS = 3
+BOOTCAMP_MIN_REPEAT_FOR_TUNING = 1
+BOOTCAMP_MIN_RUNS_BETWEEN_EDITS = 0
 MAX_DECISIONS_KEPT = 50
 REGRESSION_TOLERANCE = 0.1
 
@@ -309,7 +311,7 @@ def _detect_deterministic_bottleneck(
             "agent": "planner",
             "category": "planner_low_score",
             "severity": "high",
-            "evidence": f"Pre-render plan score={critic_result.get('score')}/10 (< 8.0).",
+            "evidence": f"Pre-render plan score={critic_result.get('score')}/10 (< 8.5).",
             "recommended_human_action": "Review metaphor_plan and hook_plan quality in output/plan.json.",
         }
 
@@ -497,17 +499,32 @@ def _validate_repository_safety(
         if not isinstance(val, int) or not (low <= val <= high):
             return False, f"INVALID_RETRY_LIMIT: {k}={val}"
 
-    # Hard verify publish guard strings remain intact in critic.py & main.py
+    # Hard verify publish guard strings & ALL locked quality thresholds remain intact in critic.py & main.py
     critic_file = repo_root / "agents" / "critic.py"
     main_file = repo_root / "main.py"
     if critic_file.exists():
         ctxt = critic_file.read_text(encoding="utf-8")
-        if "ref_videos_synthesized < 1" not in ctxt or "indistinguishable_from_reference" not in ctxt:
-            return False, "HARD_GUARD_MISSING: agents/critic.py guard tampered"
+        for token in (
+            "ref_videos_synthesized < 1",
+            "indistinguishable_from_reference",
+            "PLAN_MIN_SCORE = 8.5",
+            "VISION_TARGET_SCORE = 9.3",
+            "STYLE_PARITY_MIN_SCORE = 9.2",
+            "VIRAL_PARITY_MIN_SCORE = 9.0",
+        ):
+            if token not in ctxt:
+                return False, f"HARD_GUARD_MISSING: agents/critic.py guard tampered ({token})"
     if main_file.exists():
         mtxt = main_file.read_text(encoding="utf-8")
-        if "VISION_TARGET_SCORE = 9.3" not in mtxt or "ref_videos_synthesized >= 1" not in mtxt:
-            return False, "HARD_GUARD_MISSING: main.py publish guard tampered"
+        for token in (
+            "PLAN_MIN_SCORE = 8.5",
+            "VISION_TARGET_SCORE = 9.3",
+            "STYLE_PARITY_MIN_SCORE = 9.2",
+            "VIRAL_PARITY_MIN_SCORE = 9.0",
+            "ref_videos_synthesized >= 1",
+        ):
+            if token not in mtxt:
+                return False, f"HARD_GUARD_MISSING: main.py publish guard tampered ({token})"
 
     if unit_test_fn is not None:
         ok, msg = unit_test_fn()
@@ -655,7 +672,9 @@ def _consult_strongest_gemini(
         "and previous supervisor decisions.\n"
         "RULES:\n"
         "- Identify the SINGLE BIGGEST bottleneck across viral_scout, reference_synthesizer, planner, renderer, vision_critic.\n"
-        "- Propose parameter tweaks ONLY if `consecutive_bottleneck_count >= 2` AND `cooldown_active` is false (at most 1 edit every 3 runs; do not overfit on one-off runs).\n"
+        "- Propose parameter tweaks when `consecutive_bottleneck_count >= min_repeat_for_tuning` AND `cooldown_active` is false "
+        "(in `bootcamp` mode: allowed after 1 bottleneck failure with no multi-run cooldown to climb faster; "
+        "in `daily`/`manual` modes: require `>= 2` consecutive failures and at most 1 edit every 3 runs).\n"
         "- NEVER propose editing .github/workflows/, secrets, target_score_threshold, default_aspect_ratio_mode, "
         "finalized, min_style_similarity, min_engagement, seen_urls, or any .py/.tsx code.\n"
         "- Only non-locked keys allowed in `proposed_adjustments`: "
@@ -824,11 +843,19 @@ def run(
         vision_result=vis,
     )
 
+    is_bootcamp = run_mode == "bootcamp"
+    min_repeat = BOOTCAMP_MIN_REPEAT_FOR_TUNING if is_bootcamp else MIN_REPEAT_FOR_TUNING
+    min_runs_between = BOOTCAMP_MIN_RUNS_BETWEEN_EDITS if is_bootcamp else MIN_RUNS_BETWEEN_EDITS
+
     prev_cat = decisions_data.get("last_bottleneck_category")
     prev_streak = int(decisions_data.get("consecutive_bottleneck_count") or 0)
     repeat_count = (prev_streak + 1) if prev_cat == bottleneck["category"] else 1
     runs_since_edit = runs_since_last_applied_edit(list(decisions_data.get("decisions") or []))
-    cooldown_active = runs_since_edit is not None and runs_since_edit < MIN_RUNS_BETWEEN_EDITS
+    cooldown_active = (
+        min_runs_between > 0
+        and runs_since_edit is not None
+        and runs_since_edit < min_runs_between
+    )
 
     # 3. Consult strongest available Gemini model
     dashboard_payload = {
@@ -837,8 +864,9 @@ def run(
         "agent_health": agent_health,
         "deterministic_bottleneck": bottleneck,
         "consecutive_bottleneck_count": repeat_count,
+        "min_repeat_for_tuning": min_repeat,
         "runs_since_last_edit": runs_since_edit,
-        "min_runs_between_edits": MIN_RUNS_BETWEEN_EDITS,
+        "min_runs_between_edits": min_runs_between,
         "cooldown_active": cooldown_active,
         "score_trends": trends,
         "pipeline_state": pipeline_state,
@@ -896,8 +924,10 @@ def run(
         if isinstance(llm_data.get("executive_summary_5lines"), list):
             gemini_summary_lines = [str(x) for x in llm_data["executive_summary_5lines"]]
 
-    # 4. Safe autonomous tuning ONLY when bottleneck repeats (>=2), cooldown expired (>=3 runs since last edit),
-    #    and previous edit didn't just revert.
+    # 4. Safe autonomous tuning:
+    #    - bootcamp mode: allow after 1 bottleneck failure with no multi-run cooldown to climb faster
+    #    - daily/manual modes: require >= 2 repeats and >= 3 runs since last edit
+    #    Always skip when previous edit just reverted and always enforce locked guards.
     applied = False
     applied_diff: dict[str, Any] = {}
     before_snap: dict[str, Any] = {}
@@ -906,7 +936,7 @@ def run(
 
     just_reverted = bool(revert_note and "Regressed" in revert_note)
     if (
-        repeat_count >= MIN_REPEAT_FOR_TUNING
+        repeat_count >= min_repeat
         and not cooldown_active
         and not just_reverted
         and bottleneck["category"] != "none_healthy"
@@ -959,9 +989,9 @@ def run(
     elif just_reverted:
         validation_status = "reverted_previous"
         validation_note = "reverted prior regression"
-    elif repeat_count >= MIN_REPEAT_FOR_TUNING and cooldown_active:
+    elif repeat_count >= min_repeat and cooldown_active:
         validation_status = "skipped_cooldown"
-        validation_note = f"cooldown active ({runs_since_edit}/{MIN_RUNS_BETWEEN_EDITS} runs since last edit)"
+        validation_note = f"cooldown active ({runs_since_edit}/{min_runs_between} runs since last edit)"
 
     refs = int(master_playbook.get("source_count") or 0)
     exec_lines = _build_5_line_summary(

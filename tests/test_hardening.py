@@ -139,7 +139,7 @@ class SupervisorCooldownTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            def run_once(score: float = 8.0) -> dict:
+            def run_once(score: float = 8.0, mode: str = "daily") -> dict:
                 return supervisor.run(
                     repo_root=root,
                     master_playbook_path=mp_path,
@@ -147,7 +147,7 @@ class SupervisorCooldownTests(unittest.TestCase):
                     watchlist_path=wl_path,
                     history_path=hist_path,
                     decisions_path=dec_path,
-                    run_mode="bootcamp",
+                    run_mode=mode,
                     gate_status="NEEDS_REVIEW",
                     scout_summary={},
                     critic_result={"score": 8.5, "approved": True},
@@ -164,38 +164,120 @@ class SupervisorCooldownTests(unittest.TestCase):
                     unit_test_fn=lambda: (True, "mock_ok"),
                 )
 
-            # Run 1: streak=1 -> observe only (no edit)
-            r1 = run_once(8.0)
+            # Daily mode: streak=1 -> observe only (no edit)
+            r1 = run_once(8.0, mode="daily")
             self.assertFalse(r1["applied"])
             self.assertEqual(r1["consecutive_bottleneck_count"], 1)
 
-            # Run 2: streak=2, no prior edit -> edit allowed
-            r2 = run_once(8.0)
+            # Daily mode: streak=2, no prior edit -> edit allowed
+            r2 = run_once(8.0, mode="daily")
             self.assertTrue(r2["applied"])
             self.assertEqual(r2["consecutive_bottleneck_count"], 2)
             self.assertFalse(r2["cooldown_active"])
 
-            # Run 3: streak=3, runs_since_last_edit=1 -> blocked by cooldown
-            r3 = run_once(8.1)
+            # Daily mode: streak=3, runs_since_last_edit=1 -> blocked by cooldown
+            r3 = run_once(8.1, mode="daily")
             self.assertFalse(r3["applied"])
             self.assertTrue(r3["cooldown_active"])
             self.assertEqual(r3["runs_since_last_edit"], 1)
             self.assertEqual(r3["validation_status"], "skipped_cooldown")
 
-            # Run 4: streak=4, runs_since_last_edit=2 -> still blocked by cooldown
-            r4 = run_once(8.1)
+            # Daily mode: streak=4, runs_since_last_edit=2 -> still blocked by cooldown
+            r4 = run_once(8.1, mode="daily")
             self.assertFalse(r4["applied"])
             self.assertTrue(r4["cooldown_active"])
             self.assertEqual(r4["runs_since_last_edit"], 2)
             self.assertEqual(r4["validation_status"], "skipped_cooldown")
 
-            # Run 5: streak=5, runs_since_last_edit=3 -> cooldown cleared, edit allowed again
-            r5 = run_once(8.1)
+            # Daily mode: streak=5, runs_since_last_edit=3 -> cooldown cleared, edit allowed again
+            r5 = run_once(8.1, mode="daily")
             self.assertEqual(r5["runs_since_last_edit"], 3)
             self.assertFalse(r5["cooldown_active"])
             self.assertTrue(r5["applied"])
 
             # Locked threshold stayed untouched throughout
+            mp_after = json.loads(mp_path.read_text(encoding="utf-8"))
+            self.assertEqual(mp_after["target_score_threshold"], 9.3)
+
+    def test_bootcamp_allows_tuning_after_single_failure_without_cooldown(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            data_dir = root / "data"
+            data_dir.mkdir(parents=True)
+            mp_path = data_dir / "master_playbook.json"
+            ps_path = data_dir / "pipeline_state.json"
+            wl_path = data_dir / "watchlist.json"
+            hist_path = root / "history.json"
+            dec_path = data_dir / "supervisor_decisions.json"
+
+            mp_path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "source_count": 2,
+                        "target_score_threshold": 9.3,
+                        "default_aspect_ratio_mode": "full_9_16",
+                        "supervisor_weights": {"motion_pacing": 1.0, "typography": 1.0},
+                        "recommended_render_defaults": {"grain_strength": 0.05},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ps_path.write_text(json.dumps({"finalized": False, "best_score": 8.0}), encoding="utf-8")
+            wl_path.write_text(
+                json.dumps({"min_style_similarity": 8.8, "min_engagement": {"likes": 10000, "views": 100000}, "seen_urls": []}),
+                encoding="utf-8",
+            )
+            hist_path.write_text(json.dumps({"version": 1, "reels": []}), encoding="utf-8")
+            dec_path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "retry_limits": {"max_critic_retries": 2, "max_vision_retries": 2},
+                        "last_bottleneck_category": None,
+                        "consecutive_bottleneck_count": 0,
+                        "decisions": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            def run_bc(score: float) -> dict:
+                return supervisor.run(
+                    repo_root=root,
+                    master_playbook_path=mp_path,
+                    pipeline_state_path=ps_path,
+                    watchlist_path=wl_path,
+                    history_path=hist_path,
+                    decisions_path=dec_path,
+                    run_mode="bootcamp",
+                    gate_status="NEEDS_REVIEW",
+                    scout_summary={},
+                    critic_result={"score": 8.6, "approved": True},
+                    render_result={"ok": True, "duration_sec": 15.0},
+                    vision_result={
+                        "score": score,
+                        "approved": False,
+                        "indistinguishable_from_reference": False,
+                        "dimension_scores": {"motion_pacing": 6.5, "typography": 8.5},
+                        "hard_failures": [],
+                    },
+                    gemini_api_key="",
+                    write_step_summary=False,
+                    unit_test_fn=lambda: (True, "mock_ok"),
+                )
+
+            # Bootcamp round 1: streak=1 -> tunes immediately with no cooldown
+            b1 = run_bc(8.0)
+            self.assertEqual(b1["consecutive_bottleneck_count"], 1)
+            self.assertFalse(b1["cooldown_active"])
+            self.assertTrue(b1["applied"])
+
+            # Bootcamp round 2: no multi-run cooldown blocks tuning (when previous didn't regress)
+            b2 = run_bc(8.2)
+            self.assertEqual(b2["runs_since_last_edit"], 1)
+            self.assertFalse(b2["cooldown_active"])
+            self.assertTrue(b2["applied"])
             mp_after = json.loads(mp_path.read_text(encoding="utf-8"))
             self.assertEqual(mp_after["target_score_threshold"], 9.3)
 

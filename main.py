@@ -7,13 +7,13 @@ Pipeline:
       -> metaphor_analyst
       -> hook_specialist (writes output/caption.txt, UTF-8)
       -> creative_director (blends master_playbook + render_config + history)
-      -> critic (pre-render plan score; up to 2 retry rounds if < 8.0)
+      -> critic (pre-render plan score; up to 2 retry rounds if < 8.5)
       -> renderer.master_audio + lyric_sync (Faster-Whisper word-level sync)
-      -> Render + Vision Critic + Blind Parity + Auto-Tune / Self-Coder retry loop (target >= 9.3)
+      -> Render + Vision Critic + Blind Parity + Auto-Tune / Self-Coder retry loop (overall >= 9.3, style >= 9.2, viral >= 9.0)
       -> comparison_sheet.jpg + data/pipeline_state.json + $GITHUB_STEP_SUMMARY
       -> Hard Instagram Publish Gate (strictly blocked unless reference_videos_synthesized >= 1,
-         pipeline_state.finalized=true, DRY_RUN=false, IG creds set, pre-render approved, AND
-         Vision Critic approved >= 9.3 with indistinguishable_from_reference=true and zero hard failures)
+         pipeline_state.finalized=true, DRY_RUN=false, IG creds set, pre-render approved >= 8.5, AND
+         Vision Critic approved overall >= 9.3, style >= 9.2, viral >= 9.0, indistinguishable_from_reference=true, zero hard failures)
 """
 
 from __future__ import annotations
@@ -55,7 +55,11 @@ from utils.posted_history import (
 
 MAX_CRITIC_RETRIES = 2
 MAX_VISION_RETRIES = 2
+# Locked non-relaxable quality thresholds
+PLAN_MIN_SCORE = 8.5
 VISION_TARGET_SCORE = 9.3
+STYLE_PARITY_MIN_SCORE = 9.2
+VIRAL_PARITY_MIN_SCORE = 9.0
 PIPELINE_STATE_PATH = Path("data/pipeline_state.json")
 POSTED_HISTORY_PATH = DEFAULT_POSTED_HISTORY_PATH
 
@@ -213,11 +217,11 @@ def _write_github_step_summary(
         f"- **Target Duration (Retention-Planned):** `{track_info.get('target_total_duration_sec', 'n/a')}s` total (`hook={track_info.get('hook_duration_sec', 'n/a')}s`, `extended={track_info.get('payoff_requires_extension', False)}`, `source={track_info.get('duration_source', 'n/a')}`) — {track_info.get('duration_rationale', '')}",
         f"- **Publish Gate:** `{gate_status}` ({gate_reason})",
         f"- **DRY_RUN:** `{dry_run}` | **Instagram Uploaded:** `{ig_uploaded}`",
-        f"- **Pre-Render Plan Score:** `{plan_score}/10` (threshold `>= 8.0`)",
+        f"- **Pre-Render Plan Score:** `{plan_score}/10` (threshold `>= {PLAN_MIN_SCORE}`)",
         f"- **Vision Critic Score (Before → Best):** `{first_score}/10` → **`{final_score}/10`** (threshold `>= {VISION_TARGET_SCORE}`)",
-        f"- **Style Parity (vs. Drive reference slice):** `{(best_vision.get('style_parity') or {}).get('score', best_vision.get('style_parity_score', 'n/a'))}/10` (`passed={(best_vision.get('style_parity') or {}).get('passed', False)}`)",
-        f"- **Viral/Retention Parity (vs. trending Reel slice):** `{((best_vision.get('viral_retention_parity') or {}).get('score')) if (best_vision.get('viral_retention_parity') or {}).get('score') is not None else 'n/a'}` (`passed={(best_vision.get('viral_retention_parity') or {}).get('passed', False)}`, `checked={(best_vision.get('viral_retention_parity') or {}).get('checked', False)}`)",
-        f"- **Blind Parity (`indistinguishable_from_reference`):** `{parity_ok}`",
+        f"- **Style Parity (vs. Drive reference slice):** `{(best_vision.get('style_parity') or {}).get('score', best_vision.get('style_parity_score', 'n/a'))}/10` (threshold `>= {STYLE_PARITY_MIN_SCORE}`, `passed={(best_vision.get('style_parity') or {}).get('passed', False)}`)",
+        f"- **Viral/Retention Parity (vs. trending Reel slice):** `{((best_vision.get('viral_retention_parity') or {}).get('score')) if (best_vision.get('viral_retention_parity') or {}).get('score') is not None else 'n/a'}` (threshold `>= {VIRAL_PARITY_MIN_SCORE}`, `passed={(best_vision.get('viral_retention_parity') or {}).get('passed', False)}`, `checked={(best_vision.get('viral_retention_parity') or {}).get('checked', False)}`)",
+        f"- **Blind Parity (`indistinguishable_from_reference`):** `{parity_ok}` (must be `True`)",
         f"- **Reference Videos Synthesized:** `{master_playbook.get('source_count', 0)}` (`{master_playbook.get('synthesis_source', 'baseline')}`)",
         "",
         "### Synthesized Traits Used (`data/master_playbook.json`)",
@@ -593,6 +597,8 @@ def main() -> int:
                     gemini_api_key=gemini_api_key,
                     attempt=r_attempt,
                     target_score=VISION_TARGET_SCORE,
+                    style_target_score=STYLE_PARITY_MIN_SCORE,
+                    viral_target_score=VIRAL_PARITY_MIN_SCORE,
                     track_info=track_info,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -750,10 +756,31 @@ def main() -> int:
         best_render_result["props_path"] = str(props_path)
 
         ref_videos_synthesized = int(master_playbook.get("source_count") or 0)
+        style_obj = best_vision.get("style_parity") or {}
+        viral_obj = best_vision.get("viral_retention_parity") or {}
+        style_score_val = float(
+            style_obj.get("score")
+            if style_obj.get("score") is not None
+            else (best_vision.get("style_parity_score") or 0.0)
+        )
+        viral_checked_val = bool(viral_obj.get("checked"))
+        viral_score_val = (
+            viral_obj.get("score")
+            if viral_obj.get("score") is not None
+            else best_vision.get("viral_retention_score")
+        )
+        style_gate_ok = style_score_val >= STYLE_PARITY_MIN_SCORE and (style_obj.get("passed") is not False)
+        viral_gate_ok = (not viral_checked_val) or (
+            viral_score_val is not None
+            and float(viral_score_val) >= VIRAL_PARITY_MIN_SCORE
+            and (viral_obj.get("passed") is not False)
+        )
         vision_gate_ok = (
             ref_videos_synthesized >= 1
             and bool(best_vision.get("approved"))
             and float(best_vision.get("score") or 0.0) >= VISION_TARGET_SCORE
+            and style_gate_ok
+            and viral_gate_ok
             and (best_vision.get("indistinguishable_from_reference") is True)
             and not (best_vision.get("hard_failures") or [])
         )
@@ -864,7 +891,13 @@ def main() -> int:
                     f"reference_videos_synthesized={ref_videos_synthesized} (baseline; need >= 1 real reference video to finalize/publish)"
                 )
             elif newly_finalized and vision_gate_ok:
-                if already_posted:
+                if not (critic_result.get("approved") and float(critic_result.get("score") or 0.0) >= PLAN_MIN_SCORE):
+                    gate_status = "NEEDS_REVIEW — Upload Blocked"
+                    gate_reason = (
+                        f"Pre-render Critic score={critic_result.get('score')}/10 < {PLAN_MIN_SCORE} "
+                        "(bootcamp immediate publish blocked)"
+                    )
+                elif already_posted:
                     gate_status = "FINALIZED — Duplicate Upload Skipped"
                     gate_reason = (
                         f"Track '{track_info.get('title')}' already recorded in {POSTED_HISTORY_PATH} "
@@ -930,8 +963,9 @@ def main() -> int:
                 gate_status = "NEEDS_REVIEW — Upload Blocked"
                 gate_reason = (
                     f"Bootcamp round {pipeline_state['bootcamp_rounds']}: score={best_vision.get('score')}/10 "
-                    f"(need >= {VISION_TARGET_SCORE}), refs={ref_videos_synthesized}, "
-                    f"blind_parity={best_vision.get('indistinguishable_from_reference')}"
+                    f"(need >= {VISION_TARGET_SCORE}, style={style_score_val}/10>={STYLE_PARITY_MIN_SCORE}, "
+                    f"viral={viral_score_val if viral_score_val is not None else 'n/a'}>={VIRAL_PARITY_MIN_SCORE}), "
+                    f"refs={ref_videos_synthesized}, blind_parity={best_vision.get('indistinguishable_from_reference')}"
                 )
             print(f"[bootcamp] {gate_status}: {gate_reason}")
         elif ref_videos_synthesized < 1:
@@ -943,20 +977,22 @@ def main() -> int:
         elif not pipeline_state.get("finalized"):
             gate_status = "NEEDS_REVIEW — Upload Blocked"
             gate_reason = (
-                "data/pipeline_state.json has finalized=false (bootcamp has not yet reached >= 9.3 blind parity)"
+                f"data/pipeline_state.json has finalized=false (bootcamp has not yet reached >= {VISION_TARGET_SCORE} blind parity)"
             )
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
         elif not vision_gate_ok:
             gate_status = "NEEDS_REVIEW — Upload Blocked"
             gate_reason = (
-                f"Vision Critic score={best_vision.get('score')}/10 (need >= {VISION_TARGET_SCORE}), "
+                f"Vision Critic score={best_vision.get('score')}/10 (need >= {VISION_TARGET_SCORE}, "
+                f"style={style_score_val}/10>={STYLE_PARITY_MIN_SCORE}, "
+                f"viral={viral_score_val if viral_score_val is not None else 'n/a'}>={VIRAL_PARITY_MIN_SCORE}), "
                 f"refs={ref_videos_synthesized}, blind_parity={best_vision.get('indistinguishable_from_reference')}, "
                 f"hard failures={best_vision.get('hard_failures')}"
             )
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
-        elif not critic_result.get("approved"):
+        elif not (critic_result.get("approved") and float(critic_result.get("score") or 0.0) >= PLAN_MIN_SCORE):
             gate_status = "NEEDS_REVIEW — Upload Blocked"
-            gate_reason = f"Pre-render Critic score={critic_result.get('score')}/10 < 8.0"
+            gate_reason = f"Pre-render Critic score={critic_result.get('score')}/10 < {PLAN_MIN_SCORE}"
             print(f"[instagram] {gate_status}: {gate_reason}. Artifact saved at {output_video}.")
         elif already_posted:
             gate_status = "SKIPPED — Duplicate Track"

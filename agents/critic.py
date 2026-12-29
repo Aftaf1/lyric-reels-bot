@@ -6,7 +6,7 @@ Scores the complete creative plan out of 10 on:
   3. Visual variety & strict originality vs. `history.json` and reference videos
   4. Alignment with `viral_playbook.json` quality benchmarks (never direct cloning)
 
-If score < 8.0 or any hard failure occurs, outputs targeted feedback for
+If score < 8.5 or any hard failure occurs, outputs targeted feedback for
 `metaphor_analyst`, `hook_specialist`, and `creative_director` so `main.py` triggers
 a revision loop (up to 2 retries).
 """
@@ -19,6 +19,12 @@ from typing import Any
 
 from agents.metaphor_analyst import BANNED_CLICHE_TERMS
 from agents.utils import clamp, gemini_generate_json
+
+# Locked non-relaxable quality thresholds
+PLAN_MIN_SCORE = 8.5
+VISION_TARGET_SCORE = 9.3
+STYLE_PARITY_MIN_SCORE = 9.2
+VIRAL_PARITY_MIN_SCORE = 9.0
 
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "into", "over", "under", "your",
@@ -235,7 +241,7 @@ def run(
         ]
         prompt = (
             "You are a ruthless viral Reels quality-control & ORIGINALITY Critic for @lyrisongs.\n"
-            "Score this complete lyric Reel plan strictly from 0 to 10 (only approve >= 8.0).\n"
+            f"Score this complete lyric Reel plan strictly from 0 to 10 (only approve >= {PLAN_MIN_SCORE}).\n"
             "STRICT ORIGINALITY RULE:\n"
             "- Penalize harshly (score visual_variety < 6) and REJECT any draft that feels like a direct copy/clone of a reference video, copies archetype boilerplate verbatim without song-specific invention, or repeats the visual feel/concept/palette of recent Reels in history.json.\n"
             "- References and archetypes are QUALITY BENCHMARKS ONLY—reward bold, fresh concepts invented specifically for this song's lyrics.\n"
@@ -289,10 +295,10 @@ def run(
             print(f"[critic] Gemini scoring failed ({exc}); using deterministic critic scores.")
 
     avg_score = round(sum(final_scores.values()) / 4.0, 1)
-    if hard_failures and avg_score >= 8.0:
+    if hard_failures and avg_score >= PLAN_MIN_SCORE:
         avg_score = 7.5
 
-    approved = (avg_score >= 8.0) and not hard_failures
+    approved = (avg_score >= PLAN_MIN_SCORE) and not hard_failures
     result = {
         "attempt": attempt,
         "score": avg_score,
@@ -927,6 +933,7 @@ def _evaluate_viral_retention_parity(
     from PIL import Image
     from agents.utils import extract_json_object, gemini_model_candidates, make_gemini_client, upload_and_wait_gemini_file
 
+    target_score = max(VIRAL_PARITY_MIN_SCORE, float(target_score))
     t_meta = dict(trending_video_meta or {})
     t_path = Path(trending_video_path) if trending_video_path else None
     base: dict[str, Any] = {
@@ -1094,7 +1101,8 @@ def _evaluate_viral_retention_parity(
     if audio_lyric_check.get("failed"):
         v_score = min(v_score, float(audio_lyric_check.get("score_cap") or 7.0))
     matches = (parsed.get("matches_viral_benchmark") is True) and (not audio_lyric_check.get("failed"))
-    passed = matches and v_score >= target_score
+    effective_viral_target = max(VIRAL_PARITY_MIN_SCORE, float(target_score))
+    passed = matches and v_score >= effective_viral_target
     return {
         "checked": True,
         "available": True,
@@ -1102,6 +1110,7 @@ def _evaluate_viral_retention_parity(
         "source_url": str(t_meta.get("url") or ""),
         "source_slice_sec": slice_sec_used if eval_mode == "video_file_api" else 0.0,
         "score": v_score,
+        "target_score": effective_viral_target,
         "passed": passed,
         "matches_viral_benchmark": matches,
         "dimension_scores": vdims,
@@ -1155,7 +1164,8 @@ def _build_rubric_prompt(
         f"letterbox_detected={lb_detected}\n"
         f"Deterministic hard failures so far: {hard_failures}\n\n"
         "CRITICAL VIDEO PARITY & HARD-FAIL RULES "
-        f"(approval requires score >= {target_score}/10 AND indistinguishable_from_reference == true AND zero blocking failures):\n"
+        f"(approval requires overall score >= {target_score}/10, style parity >= {STYLE_PARITY_MIN_SCORE}/10, "
+        f"viral/retention parity >= {VIRAL_PARITY_MIN_SCORE}/10 when evaluated, AND indistinguishable_from_reference == true AND zero blocking failures):\n"
         "1. OVERALL VIDEO STYLE PARITY: Compare our RENDERED Reel directly against the REFERENCE for:\n"
         "   - actual motion fluidity, transitions, and cut pacing (smooth beat-synced energy vs static slides)\n"
         "   - kinetic typography timing and active-word highlight rhythm\n"
@@ -1220,13 +1230,19 @@ def run_vision_critic(
     out_frames_dir: Path,
     gemini_api_key: str = "",
     attempt: int = 1,
-    target_score: float = 9.3,
+    target_score: float = VISION_TARGET_SCORE,
     track_info: dict | None = None,
     reference_videos: list[str] | None = None,
     trending_video_path: Path | str | None = None,
     trending_video_meta: dict | None = None,
+    style_target_score: float = STYLE_PARITY_MIN_SCORE,
+    viral_target_score: float = VIRAL_PARITY_MIN_SCORE,
 ) -> dict:
     """Real multimodal Video & Vision Critic evaluating overall video via Gemini File API (with dense 8-12 keyframe fallback)."""
+    # Lock thresholds so callers can never relax them below the configured floor.
+    target_score = max(VISION_TARGET_SCORE, float(target_score))
+    style_target_score = max(STYLE_PARITY_MIN_SCORE, float(style_target_score))
+    viral_target_score = max(VIRAL_PARITY_MIN_SCORE, float(viral_target_score))
     import os
     from PIL import Image
     from agents.utils import (
@@ -1488,7 +1504,7 @@ def run_vision_critic(
                             avg_shot_sec=avg_shot_sec,
                             lyric_texts=lyric_texts,
                             audio_lyric_check=audio_lyric_check,
-                            target_score=target_score,
+                            target_score=viral_target_score,
                             max_upload_bytes=max_upload_bytes,
                             poll_timeout_sec=poll_timeout_sec,
                         )
@@ -1599,7 +1615,7 @@ def run_vision_critic(
             avg_shot_sec=avg_shot_sec,
             lyric_texts=lyric_texts,
             audio_lyric_check=audio_lyric_check,
-            target_score=target_score,
+            target_score=viral_target_score,
             max_upload_bytes=max_upload_bytes,
             poll_timeout_sec=poll_timeout_sec,
         )
@@ -1766,14 +1782,24 @@ def run_vision_critic(
         and (not static_subtitles_flagged)
         and (has_collage_layering is not False)
         and (has_mixed_font_typo is not False)
-        and (style_parity_score >= target_score)
+        and (style_parity_score >= style_target_score)
         and (indistinguishable_from_reference is True)
     )
+    if blind_parity_checked and style_parity_score < style_target_score:
+        s_msg = (
+            f"Style Parity FAILED: style_score={style_parity_score}/10 < {style_target_score}/10 "
+            "(viral/retention score cannot rescue style)."
+        )
+        hard_failures.append(s_msg)
+        penalties.append("STYLE_PARITY_FAILED")
+        issues.append(s_msg)
+        indistinguishable_from_reference = False
     style_parity = {
         "checked": bool(blind_parity_checked),
         "evaluation_mode": evaluation_mode,
         "source_slice_sec": ref_slice_sec if video_evaluation_used else 0.0,
         "score": style_parity_score,
+        "target_score": style_target_score,
         "passed": style_parity_passed,
         "indistinguishable_from_reference": bool(indistinguishable_from_reference and style_parity_passed),
         "dimension_scores": style_dims,
@@ -1783,10 +1809,15 @@ def run_vision_critic(
 
     viral_checked = bool(viral_retention_parity.get("checked"))
     viral_score: float | None = viral_retention_parity.get("score")
-    viral_passed = bool(viral_retention_parity.get("passed"))
+    viral_passed = bool(
+        viral_retention_parity.get("passed")
+        and (viral_score is not None and float(viral_score) >= viral_target_score)
+    )
+    viral_retention_parity["passed"] = viral_passed
+    viral_retention_parity["target_score"] = viral_target_score
     if viral_checked and not viral_passed:
-        v_note = str(viral_retention_parity.get("notes") or f"viral_retention_score={viral_score}/10 < {target_score}").strip()
-        msg = f"Viral/Retention Parity FAILED: {v_note}"
+        v_note = str(viral_retention_parity.get("notes") or f"viral_retention_score={viral_score}/10 < {viral_target_score}").strip()
+        msg = f"Viral/Retention Parity FAILED: {v_note} (style score cannot rescue viral retention)."
         hard_failures.append(msg)
         penalties.append("VIRAL_RETENTION_PARITY_FAILED")
         issues.append(msg)
@@ -1811,7 +1842,7 @@ def run_vision_critic(
         non_parity_failures = [
             f
             for f in hard_failures
-            if not f.startswith(("Blind Parity Check", "Viral/Retention Parity", "No real reference videos"))
+            if not f.startswith(("Blind Parity Check", "Style Parity FAILED", "Viral/Retention Parity", "No real reference videos"))
         ]
         if non_parity_failures:
             score = min(score, 8.1)
@@ -1832,7 +1863,8 @@ def run_vision_critic(
         (ref_videos_synthesized >= 1)
         and reference_parity_used
         and style_parity_passed
-        and ((not viral_checked) or viral_passed)
+        and (style_parity_score >= style_target_score)
+        and ((not viral_checked) or (viral_passed and viral_score is not None and float(viral_score) >= viral_target_score))
         and (not audio_lyric_check.get("failed"))
         and (not flat_broll_flagged)
         and (not static_subtitles_flagged)
@@ -1948,8 +1980,8 @@ def run_vision_critic(
     }
 
     print(
-        f"[critic] Vision attempt {attempt}: score={score}/10 (style={style_parity_score}/10, "
-        f"viral={f'{viral_score}/10' if viral_score is not None else 'n/a'}, target>={target_score}) "
+        f"[critic] Vision attempt {attempt}: score={score}/10 (style={style_parity_score}/10>={style_target_score}, "
+        f"viral={f'{viral_score}/10' if viral_score is not None else 'n/a'}>={viral_target_score}, target>={target_score}) "
         f"mode={evaluation_mode} refs={ref_videos_synthesized} video_eval={video_evaluation_used} i2i={image_to_image_used} "
         f"flat_broll={flat_broll_flagged} audio_lyric_ok={audio_lyric_check.get('verified')} "
         f"blind_parity={indistinguishable_from_reference} approved={approved} failures={len(hard_failures)} source={source}"
@@ -1962,6 +1994,8 @@ def run_vision_critic(
         "style_parity": style_parity,
         "viral_retention_parity": viral_retention_parity,
         "target_score": target_score,
+        "style_target_score": style_target_score,
+        "viral_target_score": viral_target_score,
         "approved": approved,
         "evaluation_mode": evaluation_mode,
         "video_evaluation_used": video_evaluation_used,
@@ -2163,7 +2197,7 @@ def format_critic_report(
         f"DRY_RUN: {dry_run} | Instagram Uploaded: {instagram_uploaded} | Gate: {gate_label}",
         "",
         "=== PRE-RENDER PLAN SCORE ===",
-        f"Plan Score: {final.get('score')}/10 (threshold >= 8.0)",
+        f"Plan Score: {final.get('score')}/10 (threshold >= {PLAN_MIN_SCORE})",
         f"Plan Approved: {final.get('approved')}",
         "Dimension Scores:",
         f"  - Metaphor Depth:       {dims.get('metaphor_depth')}/10",
@@ -2178,7 +2212,10 @@ def format_critic_report(
             lines.append(f"  - {hf}")
 
     lines.append("")
-    lines.append("=== VISION CRITIC & BLIND PARITY GATE (TARGET >= 9.3/10) ===")
+    lines.append(
+        f"=== VISION CRITIC & BLIND PARITY GATE (OVERALL >= {VISION_TARGET_SCORE}, "
+        f"STYLE >= {STYLE_PARITY_MIN_SCORE}, VIRAL >= {VIRAL_PARITY_MIN_SCORE}) ==="
+    )
     if not post_render:
         lines.append("Status: PENDING (not rendered yet)")
     else:
@@ -2187,12 +2224,12 @@ def format_critic_report(
         vp = post_render.get("viral_retention_parity") or {}
         lines.append(
             f"Style Parity (vs. Drive reference slice): {sp.get('score', post_render.get('style_parity_score', 'n/a'))}/10 "
-            f"(passed={sp.get('passed')}, mode={sp.get('evaluation_mode', post_render.get('evaluation_mode'))})"
+            f"(need >= {STYLE_PARITY_MIN_SCORE}, passed={sp.get('passed')}, mode={sp.get('evaluation_mode', post_render.get('evaluation_mode'))})"
         )
         if vp.get("checked"):
             lines.append(
                 f"Viral/Retention Parity (vs. trending Reel slice): {vp.get('score')}/10 "
-                f"(passed={vp.get('passed')}, mode={vp.get('evaluation_mode')}, url={vp.get('source_url') or 'cached'})"
+                f"(need >= {VIRAL_PARITY_MIN_SCORE}, passed={vp.get('passed')}, mode={vp.get('evaluation_mode')}, url={vp.get('source_url') or 'cached'})"
             )
             for vk, vv in (vp.get("dimension_scores") or {}).items():
                 lines.append(f"  - [viral] {vk}: {vv}/10")

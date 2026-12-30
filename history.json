@@ -1051,6 +1051,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-30T23:53:49.288556+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Birds of a Feather",
+      "artist": "Billie Eilish",
+      "song_key": "birds of a feather::billie eilish",
+      "language": "English",
+      "archetype_id": "tactile_storybook_surrealism",
+      "original_concept": "A miniature porcelain rowboat drifts across an indoor ocean made of spilled amber ink on a drafting table, illuminated by a flickering vintage desk lamp that pulses in time with the heartbeat bassline.",
+      "palette_primary": "#E6C594",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "retention_heuristic",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

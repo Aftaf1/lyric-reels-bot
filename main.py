@@ -492,6 +492,11 @@ def main() -> int:
         viral_blueprint_path = output_dir / "viral_blueprint.json"
         drive_blueprint: dict[str, Any] | None = None
         viral_blueprint: dict[str, Any] | None = None
+        viral_keyframes: list[str] = [
+            str(p)
+            for p in (scout_summary.get("viral_keyframes") or trending_video_meta.get("viral_keyframes") or [])
+            if p and Path(p).exists()
+        ]
         for ref_cand in reference_videos:
             rp = Path(ref_cand)
             if rp.exists() and rp.stat().st_size > 20_000:
@@ -509,7 +514,11 @@ def main() -> int:
         if drive_blueprint is None:
             print("[main] WARNING: drive_blueprint.json could not be extracted (no readable Drive reference MP4).")
 
-        if trending_video_path and trending_video_path.exists() and trending_video_path.stat().st_size > 20_000:
+        scout_viral_bp = scout_summary.get("viral_blueprint")
+        if isinstance(scout_viral_bp, dict) and int(scout_viral_bp.get("frames_sampled") or 0) > 0:
+            viral_blueprint = scout_viral_bp
+            save_json(viral_blueprint_path, viral_blueprint)
+        elif trending_video_path and trending_video_path.exists() and trending_video_path.stat().st_size > 20_000:
             try:
                 extracted_v = reference_blueprint.extract_blueprint(
                     trending_video_path,
@@ -520,7 +529,22 @@ def main() -> int:
                     viral_blueprint = extracted_v
             except Exception as exc:  # noqa: BLE001
                 print(f"[main] Viral blueprint extraction failed for {trending_video_path.name}: {exc}")
-        if viral_blueprint is None:
+        if viral_blueprint is not None:
+            pal_raw = viral_blueprint.get("dominant_palette")
+            raw_colors = pal_raw.get("hex_colors") if isinstance(pal_raw, dict) else (pal_raw if isinstance(pal_raw, list) else [])
+            pal_hex = [
+                str(c.get("hex") if isinstance(c, dict) else c).strip()
+                for c in (raw_colors or [])
+                if c and str(c.get("hex") if isinstance(c, dict) else c).strip()
+            ][:4]
+            print(
+                f"[main] Loaded viral_blueprint.json: cuts/min={viral_blueprint.get('cuts_per_min')}, "
+                f"avg_shot={viral_blueprint.get('avg_shot_duration_sec')}s, "
+                f"palette={pal_hex}, "
+                f"text_zone_ratio={viral_blueprint.get('text_zone_ratio')}, "
+                f"viral_keyframes={len(viral_keyframes)}"
+            )
+        else:
             print(
                 "[main] WARNING: viral_blueprint.json unavailable — viral parity will NOT pass silently "
                 f"({trending_video_meta.get('missing_reason', 'trending cache empty/missing')})."
@@ -733,6 +757,7 @@ def main() -> int:
                     track_info=track_info,
                     drive_blueprint=drive_blueprint,
                     viral_blueprint=viral_blueprint,
+                    viral_keyframes=viral_keyframes,
                 )
             except Exception as exc:  # noqa: BLE001
                 if r_attempt == 1 or not best:
@@ -903,10 +928,11 @@ def main() -> int:
             else best_vision.get("viral_retention_score")
         )
         style_gate_ok = style_score_val >= STYLE_PARITY_MIN_SCORE and (style_obj.get("passed") is not False)
-        viral_gate_ok = (not viral_checked_val) or (
-            viral_score_val is not None
+        viral_gate_ok = (
+            viral_checked_val
+            and viral_score_val is not None
             and float(viral_score_val) >= VIRAL_PARITY_MIN_SCORE
-            and (viral_obj.get("passed") is not False)
+            and (viral_obj.get("passed") is True)
         )
         bp_diff_final = best_vision.get("blueprint_diff") or {}
         blueprint_gate_ok = not bool(bp_diff_final.get("structural_failed")) and not (

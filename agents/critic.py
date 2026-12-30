@@ -878,13 +878,39 @@ def _build_viral_retention_prompt(
     lyric_texts: list[str],
     audio_lyric_check: dict,
     target_score: float,
+    viral_blueprint: dict | None = None,
 ) -> str:
     tinfo = track_info or {}
+    bp_block = ""
+    if isinstance(viral_blueprint, dict) and viral_blueprint:
+        pal_raw = viral_blueprint.get("dominant_palette")
+        raw_colors = pal_raw.get("hex_colors") if isinstance(pal_raw, dict) else (pal_raw if isinstance(pal_raw, list) else [])
+        pal_hex = [
+            str(c.get("hex") if isinstance(c, dict) else c).strip()
+            for c in (raw_colors or [])
+            if c and str(c.get("hex") if isinstance(c, dict) else c).strip()
+        ][:5]
+        mc_mean = float(viral_blueprint.get("avg_motion_energy") or 0.0)
+        if mc_mean <= 0.0:
+            nums = [float(x) for x in (viral_blueprint.get("motion_energy_curve") or []) if isinstance(x, (int, float))]
+            mc_mean = round(sum(nums) / len(nums), 4) if nums else 0.0
+        bp_block = (
+            "Measured 7-aspect trending `viral_blueprint.json` benchmark: "
+            f"duration={viral_blueprint.get('duration_sec')}s, "
+            f"cuts_per_min={viral_blueprint.get('cuts_per_min')}, "
+            f"avg_shot_duration_sec={viral_blueprint.get('avg_shot_duration_sec')}s, "
+            f"dominant_palette={pal_hex}, "
+            f"text_zone_ratio={viral_blueprint.get('text_zone_ratio')}, "
+            f"motion_energy_mean={round(mc_mean, 4)}, "
+            f"transitions={list(viral_blueprint.get('transition_types') or [])[:6]}, "
+            f"sfx_peaks={len(viral_blueprint.get('sfx_timestamps') or [])}\n"
+        )
     return (
         "You are a ruthless short-form Viral Retention & Reels Growth Critic for @lyrisongs.\n"
         f"{mode_header}\n\n"
         "BENCHMARK PURPOSE: Score ONLY Viral/Retention Parity against the trending Reel — DO NOT grade Google Drive collage style here.\n"
         f"Trending Reel metadata: url={trending_meta.get('url', 'unknown')}, likes={trending_meta.get('likes')}, views={trending_meta.get('views')}\n"
+        f"{bp_block}"
         f"Our Track: '{tinfo.get('title', 'unknown')}' by {tinfo.get('artist', 'unknown')} ({tinfo.get('language', 'unknown')}, energy={tinfo.get('energy_level', 'mid')})\n"
         f"Planned retention duration: target_total={tinfo.get('target_total_duration_sec', actual_dur)}s "
         f"(extended={tinfo.get('payoff_requires_extension', False)}, rationale='{tinfo.get('duration_rationale', '')}')\n"
@@ -935,6 +961,8 @@ def _evaluate_viral_retention_parity(
     target_score: float,
     max_upload_bytes: int,
     poll_timeout_sec: int,
+    viral_keyframes: list[str] | None = None,
+    viral_blueprint: dict | None = None,
 ) -> dict[str, Any]:
     """Independently score Viral/Retention Parity against a cached/trimmed <=20s trending Reel."""
     from PIL import Image
@@ -1013,6 +1041,7 @@ def _evaluate_viral_retention_parity(
                     lyric_texts=lyric_texts,
                     audio_lyric_check=audio_lyric_check,
                     target_score=target_score,
+                    viral_blueprint=viral_blueprint,
                 )
                 contents: list[Any] = [
                     prompt,
@@ -1047,7 +1076,8 @@ def _evaluate_viral_retention_parity(
     # 2. Fallback: Trending keyframes (hook/mid/loop) vs rendered keyframes + motion/cut/duration metrics.
     if parsed is None:
         t_dur = min(REF_VIDEO_SLICE_MAX_SEC, max(actual_dur, 12.0))
-        t_kfs = extract_rendered_keyframes(t_path, out_frames_dir / "trending_kfs", t_dur, count=3)
+        cached_kfs = [Path(p) for p in (viral_keyframes or t_meta.get("viral_keyframes") or []) if p and Path(p).exists()][:4]
+        t_kfs = cached_kfs or extract_rendered_keyframes(t_path, out_frames_dir / "trending_kfs", t_dur, count=3)
         r_kfs = [Path(p) for p in rendered_fallback_paths if Path(p).exists()][:10]
         if t_kfs and r_kfs:
             try:
@@ -1070,6 +1100,7 @@ def _evaluate_viral_retention_parity(
                     lyric_texts=lyric_texts,
                     audio_lyric_check=audio_lyric_check,
                     target_score=target_score,
+                    viral_blueprint=viral_blueprint,
                 )
                 contents = [prompt]
                 for i, img in enumerate(t_imgs, start=1):
@@ -1249,6 +1280,7 @@ def run_vision_critic(
     viral_target_score: float = VIRAL_PARITY_MIN_SCORE,
     drive_blueprint: dict | None = None,
     viral_blueprint: dict | None = None,
+    viral_keyframes: list[str] | None = None,
 ) -> dict:
     """Real multimodal Video & Vision Critic evaluating overall video via Gemini File API (with dense 8-12 keyframe fallback)."""
     # Lock thresholds so callers can never relax them below the configured floor.
@@ -1601,6 +1633,8 @@ def run_vision_critic(
                             target_score=viral_target_score,
                             max_upload_bytes=max_upload_bytes,
                             poll_timeout_sec=poll_timeout_sec,
+                            viral_keyframes=viral_keyframes,
+                            viral_blueprint=active_viral_bp,
                         )
                 except Exception as exc:  # noqa: BLE001
                     video_fallback_reason = f"{_is_retryable_or_fallback_upload_error(exc)}: {exc}"
@@ -1712,6 +1746,8 @@ def run_vision_critic(
             target_score=viral_target_score,
             max_upload_bytes=max_upload_bytes,
             poll_timeout_sec=poll_timeout_sec,
+            viral_keyframes=viral_keyframes,
+            viral_blueprint=active_viral_bp,
         )
 
     # 3. Unified verdict scoring & hard-fail enforcement (applies identically to video mode & dense fallback)
@@ -1943,6 +1979,13 @@ def run_vision_critic(
             if tf not in target_files:
                 target_files.append(tf)
         indistinguishable_from_reference = False
+    elif not viral_checked:
+        v_note = str(viral_retention_parity.get("notes") or "no cached trending Reel slice available").strip()
+        msg = f"Viral/Retention Parity unavailable: {v_note} (cannot pass silently)."
+        hard_failures.append(msg)
+        penalties.append("VIRAL_PARITY_UNAVAILABLE")
+        issues.append(msg)
+        indistinguishable_from_reference = False
 
     # Composite gate score balances both when both were evaluated; never mutates style_parity["score"] or viral_retention_parity["score"].
     if viral_checked and viral_score is not None:
@@ -1969,14 +2012,17 @@ def run_vision_critic(
 
     all_dims_ok = (target_score < 10.0) or (
         all(v >= 10.0 for v in det_dims.values())
-        and ((not viral_checked) or all(v >= 10.0 for v in (viral_retention_parity.get("dimension_scores") or {}).values()))
+        and viral_checked
+        and all(v >= 10.0 for v in (viral_retention_parity.get("dimension_scores") or {}).values())
     )
     approved = (
         (ref_videos_synthesized >= 1)
         and reference_parity_used
         and style_parity_passed
         and (style_parity_score >= style_target_score)
-        and ((not viral_checked) or (viral_passed and viral_score is not None and float(viral_score) >= viral_target_score))
+        and viral_checked
+        and viral_passed
+        and (viral_score is not None and float(viral_score) >= viral_target_score)
         and (not blueprint_diff.get("structural_failed"))
         and (not (blueprint_diff.get("checked") and blueprint_diff.get("block_blind_parity")))
         and (not audio_lyric_check.get("failed"))
@@ -2015,7 +2061,7 @@ def run_vision_critic(
                 if viral_bp_diff.get("available")
                 else "viral_blueprint.json missing — viral parity cannot pass silently"
             ),
-            "advisory": not viral_bp_diff.get("available"),
+            "advisory": False,
         },
         "style_parity": {
             "passed": style_parity_passed,
@@ -2033,7 +2079,7 @@ def run_vision_critic(
                 if viral_checked
                 else str(viral_retention_parity.get("notes") or "no cached trending Reel slice")
             ),
-            "advisory": not viral_checked,
+            "advisory": False,
         },
         "video_evaluation_mode": {
             "passed": video_evaluation_used or image_to_image_used,

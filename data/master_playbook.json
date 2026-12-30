@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-30T10:03:04.251855+00:00",
+  "synthesized_at_utc": "2026-12-30T11:37:45.678628+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed 9:16 vertical video with zero letterboxing, immersive character/art focus, subtle Ken Burns slow pan and zoom across cinematic fantasy visuals.",
+    "framing": "Full-bleed 9:16 vertical video format covering the entire screen natively with zero black bars, utilizing smooth Ken Burns slow zoom effects on cinematic character and atmospheric background imagery.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "dynamic emotional swell synced with atmospheric audio beats and word highlights",
-      "rule": "fast enough to maintain continuous retention, smooth enough to preserve narrative immersion"
+      "energy": "High emotional resonance combined with rhythmic word-by-word lyric syncing that matches beat drops and narrative climaxes.",
+      "rule": "Cut strictly on primary downbeats or major vocal shifts, maintaining continuous visual momentum with smooth cross-fades and subtle camera pushes."
     },
     "typography_hierarchy": {
-      "display_style": "elegant script / glowing serif headers",
-      "secondary_style": "clean minimalist tracked-out body font",
-      "placement": "center-third floating above subject depth plane",
-      "rule": "high contrast legibility against dark stylized backgrounds with dynamic glow effects"
+      "display_style": "Elegant, bold cursive or serif script with high-contrast inner glow and subtle drop shadow for primary moving lyrics.",
+      "secondary_style": "Clean minimal sans-serif for secondary subtitle context or atmospheric framing markers.",
+      "placement": "Centered or slightly offset mid-frame overlaying primary subject focal points without obstructing key character expressions.",
+      "rule": "Ensure pristine legibility against complex cinematic backgrounds by applying a soft radial vignette and controlled text luminescence."
     },
     "active_word_highlight": {
-      "style": "bright glowing gradient fill with subtle scale pop and drop shadow on active lyric/phrase"
+      "style": "Dynamic scale pulse and color shift from muted white/silver to glowing warm gold or vivid accent tone precisely as each word is sung."
     },
     "color_grading": {
-      "contrast_target": "rich moody cinematic contrast",
+      "contrast_target": "Rich cinematic contrast with deep obsidian shadows and warm golden highlights",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "deep moody tones with warm golden highlights or cool ethereal undertones"
+      "saturation_style": "Moody desaturated base palette punctuated by rich warm skin tones and golden hour lighting accents."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "instant visual engagement with prominent title typography and atmospheric lighting in opening frame"
+      "rule": "Start with an immediate high-impact visual statement paired with the opening lyric phrase and a subtle flash/zoom to capture instant viewer attention."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to deep moody black with lingering ambient glow and final lyric resolve"
+      "style": "Smooth fade-to-black accompanied by a gentle slow-down in zoom velocity and lingering text glow."
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.35,
+    "cross_dissolve_sec": 0.4,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.18
+    "ken_burns_zoom": 1.15
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

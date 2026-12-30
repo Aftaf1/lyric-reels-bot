@@ -911,6 +911,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-30T12:16:28.261414+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Millionaire",
+      "artist": "Yo Yo Honey Singh",
+      "song_key": "millionaire::yo yo honey singh",
+      "language": "Hindi",
+      "archetype_id": "dark_code_terminal_lyric",
+      "original_concept": "A gritty subterranean concrete garage where high-powered hydraulic car lifts pulse in rhythm with heavy bass, casting shifting geometric shadows across raw steel and raw gold bullion stacks.",
+      "palette_primary": "#D4AF37",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

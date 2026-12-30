@@ -5,7 +5,7 @@
     "max_vision_retries": 4
   },
   "last_bottleneck_category": "vision_motion_pacing_energy",
-  "consecutive_bottleneck_count": 2,
+  "consecutive_bottleneck_count": 3,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -3825,17 +3825,399 @@
       "validation_note": "py_compile + locked-guard invariants passed",
       "vision_score_at_decision": 6.2,
       "hard_failures_at_decision": 6,
-      "evaluated": false,
+      "evaluated": true,
       "reverted": false,
-      "outcome": "pending_next_run",
+      "outcome": "kept",
       "executive_summary_5lines": [
         "Run mode manual halted at vision critic gate with score 6.2/10 and parity failure.",
         "Motion pacing and energy remains the primary bottleneck for two consecutive cycles (6.0/10).",
         "Cuts per minute lag drastically behind reference standards (4.0 rendered vs 17.6 target).",
         "Cooldown is inactive (4 runs since last edit), permitting playbook parameter tuning.",
         "Maximized motion pacing weight to 1.8 and accelerated transition dissolves to 0.35s to force tighter kinetic edits."
+      ],
+      "evaluated_at_utc": "2026-12-30T10:36:07.228553+00:00",
+      "next_run_vision_score": 6.2
+    },
+    {
+      "timestamp": "2026-12-30T10:43:23.692315+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.8-flash",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "below_gate (6.2, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 6.2,
+        "curr_vision_score": 6.2,
+        "vision_delta": 0.0,
+        "avg_recent_vision_score": 4.7,
+        "avg_recent_plan_score": 8.66,
+        "curr_plan_score": 8.7,
+        "trend_direction": "flat",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_motion_pacing_energy",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 3,
+      "runs_since_last_edit": 1,
+      "cooldown_active": false,
+      "reasoning": "Cut pacing is more than 2.5x slower than viral reference benchmarks, while Punjabi audio-to-lyric transcription errors further cap the score. Tightening cross-dissolve durations and increasing supervisor weighting on lyric fidelity will enforce faster kinetic cuts and cleaner alignment.",
+      "recommended_human_action": "Ensure shot cut definitions in planner/renderer align with high-tempo reference durations (~2.5-3.0s) and verify audio transcription matches Punjabi phonetics.",
+      "applied": true,
+      "applied_diff": {
+        "playbook_weights": {
+          "lyrics": 1.8,
+          "active_word_highlight": 1.5
+        },
+        "recommended_render_defaults": {
+          "cross_dissolve_sec": 0.35,
+          "ken_burns_zoom": 1.18
+        }
+      },
+      "before_snapshot": {
+        "master_playbook": {
+          "version": 1,
+          "synthesized_at_utc": "2026-12-30T10:03:04.251855+00:00",
+          "source_count": 11,
+          "default_aspect_ratio_mode": "full_9_16",
+          "target_score_threshold": 9.3,
+          "synthesized_traits": {
+            "framing": "full_bleed 9:16 vertical video with zero letterboxing, immersive character/art focus, subtle Ken Burns slow pan and zoom across cinematic fantasy visuals.",
+            "pacing": {
+              "target_avg_cut_sec": 2.4,
+              "cross_dissolve_sec": 0.6,
+              "energy": "dynamic emotional swell synced with atmospheric audio beats and word highlights",
+              "rule": "fast enough to maintain continuous retention, smooth enough to preserve narrative immersion"
+            },
+            "typography_hierarchy": {
+              "display_style": "elegant script / glowing serif headers",
+              "secondary_style": "clean minimalist tracked-out body font",
+              "placement": "center-third floating above subject depth plane",
+              "rule": "high contrast legibility against dark stylized backgrounds with dynamic glow effects"
+            },
+            "active_word_highlight": {
+              "style": "bright glowing gradient fill with subtle scale pop and drop shadow on active lyric/phrase"
+            },
+            "color_grading": {
+              "contrast_target": "rich moody cinematic contrast",
+              "brightness_range": [
+                0.22,
+                0.56
+              ],
+              "saturation_style": "deep moody tones with warm golden highlights or cool ethereal undertones"
+            },
+            "film_texture": {
+              "grain_strength": 0.06,
+              "light_leak_opacity": 0.14,
+              "vignette_strength": 0.42
+            },
+            "hook_treatment": {
+              "window_sec": 1.8,
+              "rule": "instant visual engagement with prominent title typography and atmospheric lighting in opening frame"
+            },
+            "outro_polish": {
+              "duration_sec": 1.4,
+              "style": "smooth fade to deep moody black with lingering ambient glow and final lyric resolve"
+            }
+          },
+          "recommended_render_defaults": {
+            "aspect_ratio_mode": "full_9_16",
+            "cross_dissolve_sec": 0.6,
+            "grain_strength": 0.06,
+            "vignette_strength": 0.42,
+            "glow_intensity": 0.16,
+            "light_leak_opacity": 0.14,
+            "ken_burns_zoom": 1.13
+          },
+          "technical_stats": {
+            "avg_cut_length_sec": 5.36,
+            "avg_brightness": 0.196,
+            "avg_contrast": 0.241,
+            "letterbox_fraction": 0.0
+          },
+          "references_analyzed": [
+            {
+              "filename": "Screenrecording_20261227_123010.mp4",
+              "stem": "screenrecording_20261227_123010",
+              "size_bytes": 22024887,
+              "avg_cut_length_sec": 5.4,
+              "cut_count": 2,
+              "brightness": 0.191,
+              "contrast": 0.223,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#0A0D10",
+                "#30131B",
+                "#F9FBF8",
+                "#28292F"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 103.71,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_141608.mp4",
+              "stem": "screenrecording_20261227_141608",
+              "size_bytes": 14429387,
+              "avg_cut_length_sec": 4.89,
+              "cut_count": 2,
+              "brightness": 0.252,
+              "contrast": 0.291,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#0B0E11",
+                "#F9FBF8",
+                "#282A2D",
+                "#91704C"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 101.96,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_141640.mp4",
+              "stem": "screenrecording_20261227_141640",
+              "size_bytes": 19082234,
+              "avg_cut_length_sec": 8.0,
+              "cut_count": 0,
+              "brightness": 0.17,
+              "contrast": 0.191,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#0B0E11",
+                "#2C2A2B",
+                "#291815",
+                "#4A352D"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 108.08,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_142300.mp4",
+              "stem": "screenrecording_20261227_142300",
+              "size_bytes": 19774818,
+              "avg_cut_length_sec": 6.23,
+              "cut_count": 2,
+              "brightness": 0.11,
+              "contrast": 0.152,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#090C0E",
+                "#31060C",
+                "#4A0711",
+                "#492E2C"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 120.0,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_142516.mp4",
+              "stem": "screenrecording_20261227_142516",
+              "size_bytes": 18167247,
+              "avg_cut_length_sec": 2.55,
+              "cut_count": 7,
+              "brightness": 0.127,
+              "contrast": 0.162,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#0B0E11",
+                "#2A0F0D",
+                "#262628",
+                "#4C4B58"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 120.0,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_142602.mp4",
+              "stem": "screenrecording_20261227_142602",
+              "size_bytes": 7790150,
+              "avg_cut_length_sec": 5.14,
+              "cut_count": 2,
+              "brightness": 0.143,
+              "contrast": 0.218,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#0B0E11",
+                "#F5F2F7",
+                "#CFCDD2",
+                "#AFADB2"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 30.82,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_144051.mp4",
+              "stem": "screenrecording_20261227_144051",
+              "size_bytes": 40365490,
+              "avg_cut_length_sec": 8.0,
+              "cut_count": 0,
+              "brightness": 0.168,
+              "contrast": 0.201,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#0B0F12",
+                "#4F112D",
+                "#AC2839",
+                "#943449"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 106.84,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_144128.mp4",
+              "stem": "screenrecording_20261227_144128",
+              "size_bytes": 13467158,
+              "avg_cut_length_sec": 2.71,
+              "cut_count": 7,
+              "brightness": 0.232,
+              "contrast": 0.28,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#0B0F11",
+                "#ECEEEA",
+                "#CCCFCA",
+                "#2B5424"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 76.86,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_145435.mp4",
+              "stem": "screenrecording_20261227_145435",
+              "size_bytes": 29534629,
+              "avg_cut_length_sec": 8.0,
+              "cut_count": 0,
+              "brightness": 0.084,
+              "contrast": 0.141,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#070A0E",
+                "#121826",
+                "#172533",
+                "#292C32"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 240.0,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_145518.mp4",
+              "stem": "screenrecording_20261227_145518",
+              "size_bytes": 4106922,
+              "avg_cut_length_sec": 1.17,
+              "cut_count": 8,
+              "brightness": 0.474,
+              "contrast": 0.461,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#0B0F12",
+                "#FCFEFC",
+                "#D1D3D2",
+                "#2C2D2F"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 120.0,
+                "aspect_ratio": "1080x2400"
+              }
+            },
+            {
+              "filename": "Screenrecording_20261227_145541.mp4",
+              "stem": "screenrecording_20261227_145541",
+              "size_bytes": 11684254,
+              "avg_cut_length_sec": 6.84,
+              "cut_count": 1,
+              "brightness": 0.207,
+              "contrast": 0.329,
+              "letterbox_fraction": 0.0,
+              "dominant_hex": [
+                "#020403",
+                "#FBEFD5",
+                "#AED9E4",
+                "#1D253A"
+              ],
+              "specs": {
+                "width": 1080,
+                "height": 2400,
+                "fps": 120.0,
+                "aspect_ratio": "1080x2400"
+              }
+            }
+          ],
+          "synthesis_source": "gemini:gemini-3.5-flash-lite",
+          "duration_policy": "style_only_ignore_reference_total_duration",
+          "supervisor_weights": {
+            "framing": 1.2,
+            "lyrics": 1.5,
+            "motion_pacing": 1.8,
+            "typography": 1.7,
+            "active_word_highlight": 1.3,
+            "color_and_outro": 1.2
+          }
+        }
+      },
+      "validation_status": "passed",
+      "validation_note": "py_compile + locked-guard invariants passed",
+      "vision_score_at_decision": 6.2,
+      "hard_failures_at_decision": 7,
+      "evaluated": false,
+      "reverted": false,
+      "outcome": "pending_next_run",
+      "executive_summary_5lines": [
+        "Gate status remains BLOCKED in bootcamp mode with Vision Critic scoring 6.2/10 across consecutive runs.",
+        "Drive pacing diff failed due to 7.50s shot durations versus 2.92s reference target, dampening video energy.",
+        "Audio-to-lyric verification flagged garbled Punjabi transliterations, capping maximum lyric score at 6.5/10.",
+        "Self-coder iteration attempts failed to improve parity (best remained 6.2/10) and were cleanly rolled back.",
+        "Applied parameter adjustments shortening cross-dissolve to 0.3s and elevating lyric playbook weight to 1.8."
       ]
     }
   ],
-  "last_run_utc": "2026-12-30T09:16:19.337840+00:00"
+  "last_run_utc": "2026-12-30T10:43:23.692315+00:00"
 }

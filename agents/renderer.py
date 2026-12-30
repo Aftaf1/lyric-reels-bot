@@ -44,7 +44,7 @@ LETTERBOX_H = 608
 ROTATED_W = 1920
 ROTATED_H = 1080
 BG_HEADROOM = 1.12
-CROSS_DISSOLVE_SEC = 0.6
+CROSS_DISSOLVE_SEC = 0.25
 
 DEFAULT_ASSET_MODE = "collage_editorial"
 VALID_ASSET_MODES = {"collage_editorial", "dropin_clips", "artwork"}

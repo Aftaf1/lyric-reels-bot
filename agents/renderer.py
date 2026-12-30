@@ -934,6 +934,21 @@ def _make_blueprint_cut_variant(
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGB")
 
 
+def _sample_norm_curve_py(curve: list[Any], norm_t: float, fallback: float = 0.5) -> float:
+    vals = [float(v) for v in curve if isinstance(v, (int, float))]
+    if len(vals) < 2:
+        return fallback
+    lo_v, hi_v = min(vals), max(vals)
+    if hi_v - lo_v < 1e-4:
+        return fallback
+    pos = clamp(norm_t, 0.0, 1.0) * (len(vals) - 1)
+    idx_lo = int(pos)
+    idx_hi = min(len(vals) - 1, idx_lo + 1)
+    frac = pos - idx_lo
+    raw = vals[idx_lo] + (vals[idx_hi] - vals[idx_lo]) * frac
+    return round(clamp((raw - lo_v) / (hi_v - lo_v), 0.0, 1.0), 3)
+
+
 def _assign_scene_blocks_and_transitions(
     scenes: list[dict[str, Any]],
     drive_blueprint: Optional[dict[str, Any]],
@@ -941,15 +956,17 @@ def _assign_scene_blocks_and_transitions(
     asset_mode: str,
     staged_cutouts: list[str],
 ) -> list[dict[str, Any]]:
-    """Assign alternating sceneBlock, blueprint transitionIn, and staged transparent cutoutSrc to each scene."""
+    """Assign alternating sceneBlock, energy-aligned transitionIn, and staged transparent cutoutSrc to each scene."""
     if not scenes:
         return []
     pacing_bp = viral_blueprint or drive_blueprint or {}
     style_bp = drive_blueprint or viral_blueprint or {}
+    energy_curve = list((drive_blueprint or {}).get("motion_energy_curve") or pacing_bp.get("motion_energy_curve") or [])
+    total_span = max(1.0, max(float(sc.get("end_sec") or 0.0) for sc in scenes))
     bp_transitions = list(pacing_bp.get("transition_types") or [])
     first_2s_motion = float(pacing_bp.get("first_2s_motion_energy") or 0.0)
     density_band = str(((style_bp.get("visual_density") or {}).get("density_band")) or "")
-    fallback_tx = ["zoom_punch", "whip_pan", "flash", "hard_cut"]
+    high_tx = ["whip_pan", "flash", "zoom_punch"]
     block_cycle = ["EditorialTitleSlam", "MultiPlaneCollageScene", "AtmosphericDepthScene"]
 
     out: list[dict[str, Any]] = []
@@ -957,7 +974,12 @@ def _assign_scene_blocks_and_transitions(
     for idx, sc in enumerate(scenes):
         entry = dict(sc)
         st = float(entry.get("start_sec") or 0.0)
-        # Match nearest measured transition timestamp within +/- 0.8s
+        en = float(entry.get("end_sec") or (st + 2.5))
+        norm_mid = ((st + en) * 0.5) / total_span
+        scene_energy = _sample_norm_curve_py(energy_curve, norm_mid, fallback=0.5)
+        entry["sceneEnergy"] = scene_energy
+
+        # Match nearest measured transition timestamp within +/- 0.8s, otherwise align transition punch to Drive curve energy
         matched_tx = ""
         if idx > 0 and bp_transitions:
             near = [t for t in bp_transitions if abs(float(t.get("time_sec") or 0.0) - st) <= 0.8]
@@ -965,9 +987,13 @@ def _assign_scene_blocks_and_transitions(
                 matched_tx = str(min(near, key=lambda t: abs(float(t.get("time_sec") or 0.0) - st)).get("type") or "")
         if not matched_tx:
             if idx == 0:
-                matched_tx = "flash" if first_2s_motion >= 0.05 else "zoom_punch"
+                matched_tx = "flash" if (first_2s_motion >= 0.05 or scene_energy >= 0.55) else "zoom_punch"
+            elif scene_energy >= 0.55:
+                matched_tx = high_tx[idx % len(high_tx)]
+            elif scene_energy <= 0.30:
+                matched_tx = "hard_cut"
             else:
-                matched_tx = fallback_tx[idx % len(fallback_tx)]
+                matched_tx = "zoom_punch" if idx % 2 == 0 else "hard_cut"
         if matched_tx not in {"hard_cut", "whip_pan", "flash", "zoom_punch"}:
             matched_tx = "hard_cut"
         entry["transitionIn"] = matched_tx
@@ -1555,7 +1581,7 @@ def run(
     scrim_opacity = max(0.1, min(0.75, _cfg_num(rcfg, "scrim_opacity", 0.36)))
     font_size_scale = max(0.72, min(1.4, _cfg_num(rcfg, "font_size_scale", 1.0)))
     word_gap_em = max(0.24, min(0.7, _cfg_num(rcfg, "word_gap_em", 0.36)))
-    active_word_scale = max(1.01, min(1.25, _cfg_num(rcfg, "active_word_scale", 1.08)))
+    active_word_scale = max(1.01, min(1.30, _cfg_num(rcfg, "active_word_scale", 1.18)))
     ken_burns_zoom = max(1.06, min(1.26, _cfg_num(rcfg, "ken_burns_zoom", 1.13)))
     particle_count = max(0, min(40, int(round(_cfg_num(rcfg, "particle_count", 18)))))
     micro_hook_dur = max(0.8, min(3.0, _cfg_num(rcfg, "hook_micro_duration_sec", float(hook_plan.get("micro_hook_duration_sec") or 1.8))))

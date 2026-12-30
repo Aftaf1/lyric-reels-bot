@@ -111,6 +111,54 @@ function sampleCurve(curve: number[] | undefined, t: number, totalDur: number, f
   return a + (b - a) * frac;
 }
 
+function sampleNormalizedCurve(curve: number[] | undefined, t: number, totalDur: number, fallback = 0.5): number {
+  if (!curve || curve.length < 2) return fallback;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (let i = 0; i < curve.length; i += 1) {
+    const v = curve[i];
+    if (!Number.isFinite(v)) continue;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  if (!Number.isFinite(minV) || !Number.isFinite(maxV) || maxV - minV < 1e-4) return fallback;
+  const raw = sampleCurve(curve, t, totalDur, minV);
+  return Math.max(0, Math.min(1, (raw - minV) / (maxV - minV)));
+}
+
+function computeEnergyWarpedProgress(
+  curve: number[] | undefined,
+  tStart: number,
+  tEnd: number,
+  tCurr: number,
+  totalDur: number,
+  steps = 24,
+): number {
+  const span = Math.max(0.05, tEnd - tStart);
+  const clamped = Math.max(tStart, Math.min(tEnd, tCurr));
+  if (!curve || curve.length < 2) {
+    return (clamped - tStart) / span;
+  }
+  const nSteps = Math.max(8, steps);
+  const dt = span / nSteps;
+  let totalWeight = 0;
+  let accumWeight = 0;
+  for (let i = 0; i < nSteps; i += 1) {
+    const mid = tStart + (i + 0.5) * dt;
+    const ne = sampleNormalizedCurve(curve, mid, totalDur, 0.5);
+    const w = 0.14 + 1.86 * Math.pow(ne, 1.45);
+    totalWeight += w * dt;
+    const segLo = tStart + i * dt;
+    const segHi = segLo + dt;
+    if (clamped >= segHi) {
+      accumWeight += w * dt;
+    } else if (clamped > segLo) {
+      accumWeight += w * (clamped - segLo);
+    }
+  }
+  return totalWeight > 1e-6 ? Math.max(0, Math.min(1, accumWeight / totalWeight)) : (clamped - tStart) / span;
+}
+
 function nearestCutImpulse(t: number, cutTimestamps: number[] | undefined): number {
   if (!cutTimestamps || cutTimestamps.length === 0) return 0;
   let best = 0;
@@ -182,7 +230,8 @@ const CollageInsertPlane: React.FC<{
   bodyFontFamily: string;
   stageW: number;
   stageH: number;
-}> = ({ scene, localNorm, beatPulse, accent, textColor, bodyFontFamily, stageW, stageH }) => {
+  energyGain?: number;
+}> = ({ scene, localNorm, beatPulse, accent, textColor, bodyFontFamily, stageW, stageH, energyGain = 1 }) => {
   const resolvedForeground = scene.foregroundSrc || scene.src;
   if (!resolvedForeground) return null;
 
@@ -191,14 +240,15 @@ const CollageInsertPlane: React.FC<{
   const pf = Math.max(1.18, Math.min(1.75, scene.parallaxFactor || 1.42));
   const idx = scene.index || 1;
   const dirSign = idx % 2 === 0 ? 1 : -1;
+  const eg = Math.max(0.18, Math.min(2.1, energyGain));
 
-  // Strong differential counter-parallax & scale breathing inside the center focal band for real depth
-  const breathWave = Math.sin(localNorm * Math.PI * 2) * 0.055;
-  const pScale = interpolate(localNorm, [0, 1], [0.90, 1.18 + 0.10 * pf]) + breathWave + beatPulse * 0.028;
-  const pTx = interpolate(localNorm, [0, 1], [-58 * dirSign * pf, 58 * dirSign * pf]);
-  const pTy = interpolate(localNorm, [0, 1], [42 * pf, -46 * pf]);
+  // Differential counter-parallax & scale breathing strictly modulated by Drive motion energy curve
+  const breathWave = Math.sin(localNorm * Math.PI * 2) * 0.058 * eg;
+  const pScale = interpolate(localNorm, [0, 1], [1.0 - 0.09 * eg, 1.0 + (0.14 + 0.09 * pf) * eg]) + breathWave + beatPulse * 0.032 * eg;
+  const pTx = interpolate(localNorm, [0, 1], [-58 * dirSign * pf * eg, 58 * dirSign * pf * eg]);
+  const pTy = interpolate(localNorm, [0, 1], [42 * pf * eg, -46 * pf * eg]);
   const baseTilt = shape === "polaroid" ? dirSign * 4.4 : shape === "torn_paper" ? dirSign * -3.6 : dirSign * 2.2;
-  const tilt = baseTilt + interpolate(localNorm, [0, 1], [-3.8 * dirSign, 3.8 * dirSign]);
+  const tilt = baseTilt + interpolate(localNorm, [0, 1], [-3.8 * dirSign * eg, 3.8 * dirSign * eg]);
 
   const cardW = Math.round(
     stageW * (isLandscape ? (shape === "oval_frame" ? 0.27 : 0.28) : shape === "oval_frame" ? 0.54 : 0.62),
@@ -484,6 +534,7 @@ const MultiPlaneCollageScene: React.FC<{
   stageH: number;
   hasInsert: boolean;
   parallaxSpeed: number;
+  energyGain?: number;
 }> = ({
   scene,
   localNorm,
@@ -496,16 +547,18 @@ const MultiPlaneCollageScene: React.FC<{
   stageH,
   hasInsert,
   parallaxSpeed,
+  energyGain = 1,
 }) => {
   const dirSign = (scene.index || 1) % 2 === 0 ? -1 : 1;
-  const pAmp = Math.max(1.35, Math.min(2.6, 1.45 + parallaxSpeed * 2.6));
+  const eg = Math.max(0.18, Math.min(2.1, energyGain));
+  const pAmp = Math.max(0.32, Math.min(2.9, (1.15 + parallaxSpeed * 2.2) * eg));
   const cutTx = interpolate(localNorm, [0, 1], [-72 * dirSign * pAmp, 72 * dirSign * pAmp]);
   const cutTy = interpolate(localNorm, [0, 1], [38 * pAmp, -42 * pAmp]);
   const cutScale =
-    interpolate(localNorm, [0, 1], [0.88, 1.24 + parallaxSpeed * 0.14]) +
-    Math.sin(localNorm * Math.PI) * 0.06 +
-    beatPulse * 0.032;
-  const cutRot = interpolate(localNorm, [0, 1], [-5.5 * dirSign, 5.5 * dirSign]);
+    interpolate(localNorm, [0, 1], [1.0 - 0.08 * eg, 1.0 + (0.20 + parallaxSpeed * 0.14) * eg]) +
+    Math.sin(localNorm * Math.PI) * 0.06 * eg +
+    beatPulse * 0.032 * eg;
+  const cutRot = interpolate(localNorm, [0, 1], [-5.5 * dirSign * eg, 5.5 * dirSign * eg]);
   const isLandscape = stageW > stageH;
   const cutoutW = Math.round(stageW * (isLandscape ? 0.28 : 0.52));
 
@@ -515,12 +568,13 @@ const MultiPlaneCollageScene: React.FC<{
         <CollageInsertPlane
           scene={scene}
           localNorm={localNorm}
-          beatPulse={beatPulse + cutImpulse * 0.55}
+          beatPulse={beatPulse + cutImpulse * 0.55 * eg}
           accent={accent}
           textColor={textColor}
           bodyFontFamily={bodyFontFamily}
           stageW={stageW}
           stageH={stageH}
+          energyGain={eg}
         />
       ) : null}
       {scene.cutoutSrc ? (
@@ -552,8 +606,10 @@ const EditorialTitleSlam: React.FC<{
   entryProgress: number;
   stageW: number;
   stageH: number;
-}> = ({ accent, textColor, entryProgress, stageW, stageH }) => {
-  const slamOpacity = interpolate(entryProgress, [0, 0.25, 1], [0.98, 0.72, 0], {
+  energyGain?: number;
+}> = ({ accent, textColor, entryProgress, stageW, stageH, energyGain = 1 }) => {
+  const eg = Math.max(0.25, Math.min(1.6, energyGain));
+  const slamOpacity = interpolate(entryProgress, [0, 0.25, 1], [Math.min(0.98, 0.62 * eg + 0.25), 0.55 * Math.min(1.3, eg), 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -602,12 +658,14 @@ const AtmosphericDepthScene: React.FC<{
   accent: string;
   localNorm: number;
   scaleBreath: number;
-}> = ({ accent, localNorm, scaleBreath }) => {
-  const driftX = interpolate(localNorm, [0, 1], [12, 88]);
-  const driftY = interpolate(localNorm, [0, 1], [34, 66]);
-  const breath = Math.abs(Math.sin(localNorm * Math.PI * 2)) * 0.14;
-  const hazeAlpha = Math.max(0.16, Math.min(0.38, 0.20 + Math.abs(scaleBreath) * 0.28 + breath));
-  const shaftScale = 0.92 + Math.sin(localNorm * Math.PI) * 0.26;
+  energyGain?: number;
+}> = ({ accent, localNorm, scaleBreath, energyGain = 1 }) => {
+  const eg = Math.max(0.18, Math.min(2.0, energyGain));
+  const driftX = 50 + interpolate(localNorm, [0, 1], [-38 * Math.min(1.2, eg), 38 * Math.min(1.2, eg)]);
+  const driftY = 50 + interpolate(localNorm, [0, 1], [-16 * Math.min(1.2, eg), 16 * Math.min(1.2, eg)]);
+  const breath = Math.abs(Math.sin(localNorm * Math.PI * 2)) * 0.14 * eg;
+  const hazeAlpha = Math.max(0.06, Math.min(0.42, (0.14 + Math.abs(scaleBreath) * 0.28) * eg + breath));
+  const shaftScale = 0.92 + Math.sin(localNorm * Math.PI) * 0.26 * eg;
   return (
     <AbsoluteFill
       style={{
@@ -642,6 +700,8 @@ const SceneLayer: React.FC<{
   parallaxSpeed?: number;
   scaleBreath?: number;
   hardCutMode?: boolean;
+  motionCurve?: number[];
+  hookDurationSec?: number;
 }> = ({
   scene,
   frame,
@@ -664,6 +724,8 @@ const SceneLayer: React.FC<{
   parallaxSpeed = 0.05,
   scaleBreath = 0,
   hardCutMode = false,
+  motionCurve,
+  hookDurationSec = 45,
 }) => {
   const t = frame / fps;
   const transitionIn = scene.transitionIn || "hard_cut";
@@ -684,7 +746,15 @@ const SceneLayer: React.FC<{
     return null;
   }
 
-  const localNorm = Math.min(1, Math.max(0, (t - startDraw) / Math.max(0.2, endDraw - startDraw)));
+  // Align local camera progress and instantaneous gain directly to Drive motion_energy_curve peaks/valleys
+  const hasCurve = Boolean(motionCurve && motionCurve.length >= 2);
+  const localNorm = hasCurve
+    ? computeEnergyWarpedProgress(motionCurve, startDraw, endDraw, t, hookDurationSec, 24)
+    : Math.min(1, Math.max(0, (t - startDraw) / Math.max(0.2, endDraw - startDraw)));
+  const normEnergy = hasCurve
+    ? sampleNormalizedCurve(motionCurve, t, hookDurationSec, scene.sceneEnergy ?? 0.5)
+    : Math.max(0, Math.min(1, scene.sceneEnergy ?? 0.55));
+  const energyGain = 0.20 + 1.75 * Math.pow(normEnergy, 1.35);
   const entryAgeSec = Math.max(0, t - startDraw);
   const entryProgress = Math.min(1, entryAgeSec / (useHardCut ? 0.30 : 0.52));
   const entrySpring = spring({
@@ -713,8 +783,9 @@ const SceneLayer: React.FC<{
         });
   const opacity = Math.min(fadeIn, fadeOut);
 
-  const zMax = Math.max(1.16, Math.min(1.38, (kenBurnsZoom || 1.16) + Math.min(0.14, motionBoost * 0.18)));
-  const amp = 1.25 + Math.min(1.15, motionBoost * 1.4 + parallaxSpeed * 1.8);
+  const zSpan = (Math.max(1.16, Math.min(1.38, (kenBurnsZoom || 1.16) + Math.min(0.14, motionBoost * 0.18))) - 1.04) * Math.max(0.28, Math.min(1.7, energyGain));
+  const zMax = Math.max(1.06, Math.min(1.44, 1.04 + zSpan));
+  const amp = (0.28 + 1.85 * Math.pow(normEnergy, 1.35)) * (1 + Math.min(0.55, motionBoost * 0.6 + parallaxSpeed * 0.7));
   const motion = scene.camera_motion || "zoom_in";
   let scale = interpolate(localNorm, [0, 1], [1.04, zMax]);
   let tx = 0;
@@ -727,13 +798,13 @@ const SceneLayer: React.FC<{
   if (motion === "zoom_out") {
     scale = interpolate(localNorm, [0, 1], [zMax, 1.04]);
   } else if (motion === "pan_left") {
-    scale = Math.max(1.16, zMax - 0.01);
+    scale = Math.max(1.14, zMax);
     tx = interpolate(localNorm, [0, 1], [5.8 * amp, -5.8 * amp]);
   } else if (motion === "pan_right") {
-    scale = Math.max(1.16, zMax - 0.01);
+    scale = Math.max(1.14, zMax);
     tx = interpolate(localNorm, [0, 1], [-5.8 * amp, 5.8 * amp]);
   } else if (motion === "tilt_up") {
-    scale = Math.max(1.16, zMax - 0.01);
+    scale = Math.max(1.14, zMax);
     ty = interpolate(localNorm, [0, 1], [4.8 * amp, -4.8 * amp]);
   } else if (motion === "drift_diagonal") {
     scale = interpolate(localNorm, [0, 1], [1.06, zMax]);
@@ -741,45 +812,47 @@ const SceneLayer: React.FC<{
     ty = interpolate(localNorm, [0, 1], [3.8 * amp, -3.8 * amp]);
   }
 
-  // Punchy transition choreography on hard cuts driven by blueprint transitionIn
+  // Transition punch scales with Drive energy so peaks surge and valleys stay serene
+  const txPunch = 0.25 + 0.95 * normEnergy;
   let flashOverlayOpacity = 0;
   if (transitionIn === "whip_pan" && entryProgress < 1) {
-    const inv = 1 - entrySpring;
+    const inv = (1 - entrySpring) * txPunch;
     const dir = (scene.index || 1) % 2 === 0 ? 1 : -1;
     tx += inv * 24.0 * dir;
     skewX = inv * 8.5 * dir;
-    blurPx = Math.max(0, (1 - entryProgress) * 8.0);
+    blurPx = Math.max(0, (1 - entryProgress) * 8.0 * txPunch);
   } else if (transitionIn === "zoom_punch" && entryProgress < 1) {
-    scale += (1 - entrySpring) * 0.26;
+    scale += (1 - entrySpring) * 0.26 * txPunch;
   } else if (transitionIn === "flash" && entryProgress < 1) {
-    flashOverlayOpacity = interpolate(entryProgress, [0, 0.22, 1], [0.78, 0.28, 0], {
+    flashOverlayOpacity = interpolate(entryProgress, [0, 0.22, 1], [0.78 * txPunch, 0.28 * txPunch, 0], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
   } else if (useHardCut && !isFirst && entryProgress < 0.45) {
-    scale += (1 - entryProgress / 0.45) * 0.09;
-    flashOverlayOpacity = Math.max(flashOverlayOpacity, (1 - entryProgress / 0.45) * 0.24);
+    scale += (1 - entryProgress / 0.45) * 0.09 * txPunch;
+    flashOverlayOpacity = Math.max(flashOverlayOpacity, (1 - entryProgress / 0.45) * 0.24 * txPunch);
   }
 
-  // Scene block breathing / slam modulation
+  // Scene block breathing / slam modulation scaled by Drive energy
   if (sceneBlock === "EditorialTitleSlam") {
-    scale += interpolate(entrySpring, [0, 1], [0.22, 0]);
+    scale += interpolate(entrySpring, [0, 1], [0.22 * txPunch, 0]);
   } else if (sceneBlock === "AtmosphericDepthScene") {
-    scale += Math.sin(localNorm * Math.PI * 2) * 0.045 + Math.max(-0.02, Math.min(0.06, scaleBreath * 0.12));
+    scale += Math.sin(localNorm * Math.PI * 2) * 0.048 * energyGain + Math.max(-0.02, Math.min(0.06, scaleBreath * 0.12 * energyGain));
   } else {
-    scale += Math.sin(localNorm * Math.PI * 2 + (scene.index || 0)) * 0.035;
+    scale += Math.sin(localNorm * Math.PI * 2 + (scene.index || 0)) * 0.036 * energyGain;
   }
 
   rotX = interpolate(localNorm, [0, 1], [-1.6 * amp, 1.6 * amp]);
   rotY = interpolate(localNorm, [0, 1], [(motion === "pan_left" ? 2.8 : -2.2) * amp, (motion === "pan_left" ? -2.8 : 2.2) * amp]);
-  scale += beatPulse * 0.028 + cutImpulse * 0.045;
+  scale += (beatPulse * 0.030 + cutImpulse * 0.048) * txPunch;
 
-  // Alternating tonal polarity across cuts ensures unmistakable visual separation on every scene switch
+  // Exposure polarity stays subtle on valleys and widens on high-energy peaks so cut energy mirrors Drive
   const cutEven = (scene.index || 1) % 2 === 0;
+  const polaritySwing = 0.04 + 0.10 * normEnergy;
   const hasInsert = Boolean(enableCollageFrames && scene.foregroundSrc);
-  const brightBase = (hasInsert ? 0.80 : 0.96) * (cutEven ? 1.12 : 0.86);
-  const effBright = Math.max(0.56, Math.min(1.26, brightBase * lumaFactor + cutImpulse * 0.18));
-  const satVal = cutEven ? 1.14 : 0.78;
+  const brightBase = (hasInsert ? 0.80 : 0.96) * (cutEven ? 1 + polaritySwing : 1 - polaritySwing);
+  const effBright = Math.max(0.56, Math.min(1.26, brightBase * lumaFactor + cutImpulse * 0.18 * txPunch));
+  const satVal = cutEven ? 1.04 + 0.12 * normEnergy : 0.92 - 0.14 * normEnergy;
   const filterStr = [
     `contrast(${cutEven ? "1.14" : "1.08"}) brightness(${effBright.toFixed(2)}) saturate(${satVal.toFixed(2)})`,
     blurPx > 0.2 ? `blur(${blurPx.toFixed(1)}px)` : "",
@@ -825,6 +898,7 @@ const SceneLayer: React.FC<{
           stageH={stageH}
           hasInsert={hasInsert}
           parallaxSpeed={parallaxSpeed}
+          energyGain={energyGain}
         />
       ) : sceneBlock === "EditorialTitleSlam" ? (
         <EditorialTitleSlam
@@ -833,12 +907,14 @@ const SceneLayer: React.FC<{
           entryProgress={entryProgress}
           stageW={stageW}
           stageH={stageH}
+          energyGain={energyGain}
         />
       ) : (
         <AtmosphericDepthScene
           accent={accent}
           localNorm={localNorm}
           scaleBreath={scaleBreath}
+          energyGain={energyGain}
         />
       )}
 
@@ -978,15 +1054,15 @@ const PhraseTypography: React.FC<{
           const isPast = t > wEnd + 0.1;
           const wordFrame = Math.max(0, Math.round((t - (wStart - 0.06)) * fps));
           const pop = t >= wStart - 0.06
-            ? spring({ frame: wordFrame, fps, config: { damping: 14, stiffness: 165, mass: 0.68 } })
+            ? spring({ frame: wordFrame, fps, config: { damping: 12, stiffness: 230, mass: 0.58 } })
             : 0;
           const isScriptAccent = scriptIndices.has(wi);
           const useCalligraphicScript = isScriptAccent && !nonLatin;
 
-          const wOpacity = isActive ? 1 : isPast ? 0.94 : 0.42;
-          const liftScale = Math.max(0.02, Math.min(0.16, (activeWordScale || 1.08) - 1));
-          const wScale = isActive ? 1 + liftScale * Math.min(1, pop) + beatPulse * 0.022 : 1;
-          const wY = isActive ? -4 * Math.min(1, pop) : isPast ? 0 : 7;
+          const wOpacity = isActive ? 1 : isPast ? 0.94 : 0.40;
+          const liftScale = Math.max(0.05, Math.min(0.28, (activeWordScale || 1.18) - 1));
+          const wScale = isActive ? 1 + liftScale * Math.min(1.12, pop) + beatPulse * 0.032 : 1;
+          const wY = isActive ? -7 * Math.min(1.08, pop) : isPast ? 0 : 8;
           const wTilt = useCalligraphicScript ? -1.8 : 0;
 
           const wordFontSize = useCalligraphicScript
@@ -997,7 +1073,7 @@ const PhraseTypography: React.FC<{
 
           const color = isActive || (isScriptAccent && isPast) ? accentColor : textColor;
           const shadow = isActive
-            ? `0 4px 28px ${hexToRgba(accentColor, 0.58)}, 0 4px 16px rgba(0,0,0,0.82)`
+            ? `0 6px 34px ${hexToRgba(accentColor, 0.72)}, 0 4px 18px rgba(0,0,0,0.88)`
             : "0 4px 20px rgba(0,0,0,0.84), 0 1px 4px rgba(0,0,0,0.72)";
 
           const displayWord = useCalligraphicScript
@@ -1234,10 +1310,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const hardCutMode = bpCutsPerMin >= 10 || crossDissolveSec <= 0.16;
 
   const activeMotionCurve =
-    (props.viralBlueprint?.motion_energy_curve && props.viralBlueprint.motion_energy_curve.length > 0
-      ? props.viralBlueprint.motion_energy_curve
-      : props.driveBlueprint?.motion_energy_curve) || [];
+    (props.driveBlueprint?.motion_energy_curve && props.driveBlueprint.motion_energy_curve.length > 0
+      ? props.driveBlueprint.motion_energy_curve
+      : props.viralBlueprint?.motion_energy_curve) || [];
   const motionEnergy = sampleCurve(activeMotionCurve, t, hookDur, 0.04);
+  const driveNormEnergy = sampleNormalizedCurve(activeMotionCurve, t, hookDur, 0.5);
   const motionBoost = Math.max(0, Math.min(1.0, motionEnergy * 5.2));
 
   const bpCutTimes = [
@@ -1265,7 +1342,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const scrimOpacity = Math.min(0.75, Math.max(0.1, props.scrimOpacity ?? 0.36));
   const fontSizeScale = Math.min(1.4, Math.max(0.72, props.fontSizeScale ?? 1.0));
   const wordGapEm = Math.min(0.7, Math.max(0.24, props.wordGapEm ?? 0.36));
-  const activeWordScale = Math.min(1.25, Math.max(1.01, props.activeWordScale ?? 1.08));
+  const activeWordScale = Math.min(1.30, Math.max(1.01, props.activeWordScale ?? 1.18));
   const kenBurnsZoom = Math.min(1.26, Math.max(1.06, props.kenBurnsZoom ?? 1.13));
   const particleCount = Math.min(40, Math.max(0, Math.round(props.particleCount ?? 18)));
   const enableCollageFrames = props.enableCollageFrames ?? true;
@@ -1302,7 +1379,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       )
     : 0;
 
-  // Soft drifting light leak that swells gently across scene transitions & measured cut impulses
+  // Soft drifting light leak that swells with scene transitions & Drive energy curve
   let transitionPulse = cutImpulse;
   for (let i = 1; i < (props.scenes || []).length; i += 1) {
     const dist = Math.abs(t - props.scenes[i].start_sec);
@@ -1313,7 +1390,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   }
   const leakX = 50 + Math.sin(t * 0.38) * 34;
   const leakY = 36 + Math.cos(t * 0.27) * 24;
-  const effectiveLeak = Math.min(0.45, lightLeakOpacity * (0.65 + 1.05 * transitionPulse));
+  const effectiveLeak = Math.min(0.45, lightLeakOpacity * (0.28 + 1.05 * driveNormEnergy + 0.85 * transitionPulse * driveNormEnergy));
 
   const isLetterbox = props.aspectRatioMode === "letterbox_16_9";
   const isRotated = props.aspectRatioMode === "rotated_16_9";
@@ -1355,6 +1432,8 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
           parallaxSpeed={parallaxSpeed}
           scaleBreath={scaleBreath}
           hardCutMode={hardCutMode}
+          motionCurve={activeMotionCurve}
+          hookDurationSec={hookDur}
         />
       ))}
 

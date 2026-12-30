@@ -355,7 +355,7 @@ class HardCutAndParallaxTests(unittest.TestCase):
         self.assertIn("hardCutMode={hardCutMode}", tsx)
         self.assertIn("Math.min(0.85, Number(depthProfile.parallax_speed", tsx)
         self.assertIn("[-72 * dirSign * pAmp, 72 * dirSign * pAmp]", tsx)
-        self.assertIn("[-58 * dirSign * pf, 58 * dirSign * pf]", tsx)
+        self.assertIn("[-58 * dirSign * pf * eg, 58 * dirSign * pf * eg]", tsx)
         self.assertIn("bg: rawPalette.bg || bpPal?.bg", tsx)
 
 
@@ -525,6 +525,70 @@ class ViralRefCacheAndWorkflowTests(unittest.TestCase):
         main_src = (root / "main.py").read_text(encoding="utf-8")
         self.assertIn("should_run_scout = (run_mode == \"daily\") or (existing_trending_path is None)", main_src)
         self.assertIn("cache_only=cache_only_mode", main_src)
+
+    def test_motion_energy_curve_alignment_and_active_word_pop_scaling(self) -> None:
+        from agents import renderer
+
+        drive_bp = {
+            "motion_energy_curve": [0.01, 0.01, 0.02, 0.09, 0.12, 0.01, 0.01, 0.10, 0.14, 0.01],
+            "first_2s_motion_energy": 0.01,
+        }
+        scenes = [
+            {"index": i + 1, "start_sec": i * 4.0, "end_sec": (i + 1) * 4.0, "duration_sec": 4.0}
+            for i in range(6)
+        ]
+        assigned = renderer._assign_scene_blocks_and_transitions(
+            scenes, drive_blueprint=drive_bp, viral_blueprint=None, asset_mode="collage_editorial", staged_cutouts=[]
+        )
+        # Low-energy valley scenes stay calm (hard_cut); peak scenes trigger energetic transitions
+        low_scenes = [s for s in assigned if s["sceneEnergy"] <= 0.30]
+        high_scenes = [s for s in assigned if s["sceneEnergy"] >= 0.55]
+        self.assertTrue(low_scenes, assigned)
+        self.assertTrue(high_scenes, assigned)
+        self.assertTrue(all(s["transitionIn"] == "hard_cut" for s in low_scenes[1:] or low_scenes))
+        self.assertTrue(all(s["transitionIn"] in {"whip_pan", "flash", "zoom_punch"} for s in high_scenes))
+
+        root = Path(__file__).resolve().parents[1]
+        tsx = (root / "remotion" / "src" / "LyricReel.tsx").read_text(encoding="utf-8")
+        for token in (
+            "function sampleNormalizedCurve(",
+            "function computeEnergyWarpedProgress(",
+            "props.driveBlueprint?.motion_energy_curve",
+            "motionCurve={activeMotionCurve}",
+            "Math.min(0.28, (activeWordScale || 1.18) - 1)",
+            "Math.min(1.30, Math.max(1.01, props.activeWordScale ?? 1.18))",
+        ):
+            self.assertIn(token, tsx)
+        cfg = json.loads((root / "data" / "render_config.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(float(cfg["active_word_scale"]), 1.18)
+
+    def test_shorts_ejs_flags_and_local_trending_ref_fallback_readme(self) -> None:
+        from agents import viral_scout
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            empty_cache = root / ".cache" / "trending_ref"
+            assets_dir = root / "assets" / "trending_ref"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            local_clip = assets_dir / "trending_01.mp4"
+            local_clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"v" * 30_000)
+
+            picked, meta = viral_scout.load_cached_trending_reel(
+                cache_dir=empty_cache,
+                extra_dirs=(assets_dir,),
+            )
+            self.assertEqual(picked, local_clip)
+            self.assertEqual(meta.get("source"), "local_cache")
+
+        ejs_args = viral_scout._shorts_ejs_cli_args()
+        self.assertIn("--remote-components", ejs_args)
+        self.assertIn("ejs:github", ejs_args)
+
+        readme = (Path(__file__).resolve().parents[1] / "assets" / "trending_ref" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("APIFY_TOKEN", readme)
+        self.assertIn("SCRAPFLY_KEY", readme)
+        self.assertIn("assets/trending_ref/", readme)
+        self.assertIn("never silently passes", readme)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ export interface SceneAsset {
   camera_motion: "zoom_in" | "zoom_out" | "pan_left" | "pan_right" | "tilt_up" | "drift_diagonal" | string;
   sceneBlock?: SceneBlockType | string;
   transitionIn?: TransitionType | string;
+  sceneEnergy?: number; // normalized [0..1] energy from drive_blueprint.motion_energy_curve
   foregroundSrc?: string; // optional midground framed/cutout archival insert relative to remotion/public/
   cutoutSrc?: string; // optional transparent PNG cutout staged from assets/cutouts/
   cutoutShape?: CutoutShape | string;

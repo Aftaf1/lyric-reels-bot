@@ -755,6 +755,17 @@ def load_cached_trending_reel(
     return None, {"missing_reason": reason, "searched_dirs": [str(d) for d in search_dirs]}
 
 
+def _shorts_ejs_cli_args() -> list[str]:
+    """Return yt-dlp CLI JS-runtime args matching trend_scout so YouTube Shorts formats resolve cleanly."""
+    args: list[str] = []
+    if shutil.which("node"):
+        args.extend(["--js-runtimes", "node"])
+    elif shutil.which("deno"):
+        args.extend(["--js-runtimes", "deno"])
+    args.extend(["--remote-components", "ejs:github"])
+    return args
+
+
 def _discover_and_cache_public_shorts_fallback(
     queries: list[str],
     out_dir: Path,
@@ -764,74 +775,90 @@ def _discover_and_cache_public_shorts_fallback(
     """Best-effort fallback caching a <=20s vertical lyric edit clip via public YouTube Shorts when IG is blocked/empty."""
     yt_dlp_bin = shutil.which("yt-dlp")
     if not yt_dlp_bin:
+        print("[viral_scout] yt-dlp not found; drop a <=20s .mp4 into assets/trending_ref/ for local viral benchmarking.")
         return None, {}
     out_dir.mkdir(parents=True, exist_ok=True)
     seed_q = (queries[0] if queries else "hindi aesthetic lyric edit").strip()
     search_targets = [f"ytsearch3:{seed_q} shorts", "ytsearch3:aesthetic song lyrics reel edit shorts"]
     dest_tmpl = str(out_dir / "yt_short_%(id)s.%(ext)s")
+    ejs_args = _shorts_ejs_cli_args()
+    format_selectors: tuple[Optional[str], ...] = (
+        "best[ext=mp4][height<=1280]/best[height<=1280]/b/best",
+        None,  # omit -f entirely if YouTube rejects explicit selectors
+    )
 
     for target in search_targets:
         for use_cookies in ([True, False] if yt_cookies else [False]):
-            with temporary_cookie_file(yt_cookies if use_cookies else "", out_dir) as cookie_path:
-                cmd = [
-                    yt_dlp_bin,
-                    "--no-playlist",
-                    "--no-warnings",
-                    "--max-downloads",
-                    "1",
-                    "--match-filter",
-                    "duration <= 60 & duration >= 5",
-                    "-f",
-                    "mp4[height<=1280]/best[ext=mp4]/best",
-                    "-o",
-                    dest_tmpl,
-                    "--socket-timeout",
-                    "20",
-                ]
-                if cookie_path:
-                    cmd.extend(["--cookies", str(cookie_path)])
-                cmd.append(target)
-                try:
-                    proc = subprocess.run(
-                        cmd,
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        timeout=55,
+            for fmt_sel in format_selectors:
+                with temporary_cookie_file(yt_cookies if use_cookies else "", out_dir) as cookie_path:
+                    cmd = [
+                        yt_dlp_bin,
+                        "--no-playlist",
+                        "--no-warnings",
+                        "--ignore-config",
+                        "--max-downloads",
+                        "1",
+                        "--match-filter",
+                        "duration <= 60 & duration >= 5",
+                        *ejs_args,
+                        "-o",
+                        dest_tmpl,
+                        "--socket-timeout",
+                        "20",
+                    ]
+                    if fmt_sel:
+                        cmd.extend(["-f", fmt_sel])
+                    if cookie_path:
+                        cmd.extend(["--cookies", str(cookie_path)])
+                    cmd.append(target)
+                    try:
+                        proc = subprocess.run(
+                            cmd,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            timeout=55,
+                        )
+                        if proc.returncode not in (0, 101):  # 101 = --max-downloads reached cleanly
+                            err_tail = (proc.stderr or proc.stdout or "").strip()[-200:]
+                            print(
+                                f"[viral_scout] Shorts fallback attempt failed "
+                                f"({target}, cookies={use_cookies}, fmt={fmt_sel or 'auto'}): {err_tail}"
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[viral_scout] Shorts fallback error ({target}, cookies={use_cookies}): {exc}")
+                    files = sorted(
+                        (
+                            p
+                            for p in out_dir.glob("yt_short_*.*")
+                            if p.is_file() and p.suffix.lower() in {".mp4", ".mov", ".webm"} and p.stat().st_size > 20_000
+                        ),
+                        key=lambda p: p.stat().st_mtime,
+                        reverse=True,
                     )
-                    if proc.returncode not in (0, 101):  # 101 = --max-downloads reached cleanly
-                        err_tail = (proc.stderr or proc.stdout or "").strip()[-200:]
-                        print(f"[viral_scout] Shorts fallback attempt failed ({target}, cookies={use_cookies}): {err_tail}")
-                except Exception as exc:  # noqa: BLE001
-                    print(f"[viral_scout] Shorts fallback error ({target}, cookies={use_cookies}): {exc}")
-                files = sorted(
-                    (
-                        p
-                        for p in out_dir.glob("yt_short_*.*")
-                        if p.is_file() and p.suffix.lower() in {".mp4", ".mov", ".webm"} and p.stat().st_size > 20_000
-                    ),
-                    key=lambda p: p.stat().st_mtime,
-                    reverse=True,
-                )
-                if files:
-                    cand_clip = files[0]
-                    yt_id = cand_clip.stem.replace("yt_short_", "")
-                    yt_url = f"https://www.youtube.com/shorts/{yt_id}"
-                    cached = cache_trending_reel_slice(
-                        cand_clip,
-                        url=yt_url,
-                        cache_dir=trending_cache_dir,
-                        likes=None,
-                        views=None,
-                        style_score=None,
-                        accepted_style_gate=False,
-                    )
-                    if cached is not None:
-                        _, meta = load_cached_trending_reel(trending_cache_dir)
-                        meta["source"] = "youtube_shorts_fallback"
-                        save_json(trending_cache_dir / TRENDING_META_FILENAME, meta)
-                        return cached, meta
+                    if files:
+                        cand_clip = files[0]
+                        yt_id = cand_clip.stem.replace("yt_short_", "")
+                        yt_url = f"https://www.youtube.com/shorts/{yt_id}"
+                        cached = cache_trending_reel_slice(
+                            cand_clip,
+                            url=yt_url,
+                            cache_dir=trending_cache_dir,
+                            likes=None,
+                            views=None,
+                            style_score=None,
+                            accepted_style_gate=False,
+                        )
+                        if cached is not None:
+                            _, meta = load_cached_trending_reel(trending_cache_dir)
+                            meta["source"] = "youtube_shorts_fallback"
+                            save_json(trending_cache_dir / TRENDING_META_FILENAME, meta)
+                            return cached, meta
+    print(
+        "[viral_scout] No downloadable trending clip found. Without APIFY_TOKEN/SCRAPFLY_KEY, "
+        "commit a <=20s vertical .mp4 in assets/trending_ref/ (see assets/trending_ref/README.md)."
+    )
     return None, {}
 
 

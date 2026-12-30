@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-30T11:37:45.678628+00:00",
+  "synthesized_at_utc": "2026-12-30T12:21:32.569843+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "Full-bleed 9:16 vertical video format covering the entire screen natively with zero black bars, utilizing smooth Ken Burns slow zoom effects on cinematic character and atmospheric background imagery.",
+    "framing": "full_bleed_9_16",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "High emotional resonance combined with rhythmic word-by-word lyric syncing that matches beat drops and narrative climaxes.",
-      "rule": "Cut strictly on primary downbeats or major vocal shifts, maintaining continuous visual momentum with smooth cross-fades and subtle camera pushes."
+      "energy": "dynamic and atmospheric",
+      "rule": "match cuts to heavy downbeats and lyrical syncopation"
     },
     "typography_hierarchy": {
-      "display_style": "Elegant, bold cursive or serif script with high-contrast inner glow and subtle drop shadow for primary moving lyrics.",
-      "secondary_style": "Clean minimal sans-serif for secondary subtitle context or atmospheric framing markers.",
-      "placement": "Centered or slightly offset mid-frame overlaying primary subject focal points without obstructing key character expressions.",
-      "rule": "Ensure pristine legibility against complex cinematic backgrounds by applying a soft radial vignette and controlled text luminescence."
+      "display_style": "elegant script or serif header",
+      "secondary_style": "clean minimalist sans-serif body",
+      "placement": "centered lower-third or tracking focal points",
+      "rule": "maintain high contrast against dark cinematic backgrounds"
     },
     "active_word_highlight": {
-      "style": "Dynamic scale pulse and color shift from muted white/silver to glowing warm gold or vivid accent tone precisely as each word is sung."
+      "style": "subtle luminance shift with warm gold or soft white glow"
     },
     "color_grading": {
-      "contrast_target": "Rich cinematic contrast with deep obsidian shadows and warm golden highlights",
+      "contrast_target": "rich shadows with controlled highlights",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "Moody desaturated base palette punctuated by rich warm skin tones and golden hour lighting accents."
+      "saturation_style": "muted cinematic tones with warm golden accents"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "Start with an immediate high-impact visual statement paired with the opening lyric phrase and a subtle flash/zoom to capture instant viewer attention."
+      "rule": "immediate visual impact with stylized title card and rapid kinetic opening"
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "Smooth fade-to-black accompanied by a gentle slow-down in zoom velocity and lingering text glow."
+      "style": "smooth fade out with gentle vignette constriction"
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.4,
+    "cross_dissolve_sec": 0.6,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.15
+    "ken_burns_zoom": 1.13
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

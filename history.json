@@ -939,6 +939,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-30T13:30:17.790702+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Bird of a Feather",
+      "artist": "Billie Eilish",
+      "song_key": "bird of a feather::billie eilish",
+      "language": "English",
+      "archetype_id": "tactile_storybook_surrealism",
+      "original_concept": "A suspended glass greenhouse floating in a twilight sea, where handwritten paper notes fold into origami hummingbirds that flutter through soft mist under a fading amber sun.",
+      "palette_primary": "#E2C089",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

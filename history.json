@@ -855,6 +855,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-30T09:16:19.350657+00:00",
+      "run_mode": "manual",
+      "song_title": "APT.",
+      "artist": "ROSÉ, Bruno Mars",
+      "song_key": "apt::ros bruno mars",
+      "language": "English",
+      "archetype_id": "everyday_digital_ui_metaphor",
+      "original_concept": "A high-energy, kinetic pop journey through a retro arcade booth where neon game tokens clink, flashing lights pulse to the beat, and retro apartment floor-plan graphics dissolve into explosive bursts of color.",
+      "palette_primary": "#FF2A6D",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

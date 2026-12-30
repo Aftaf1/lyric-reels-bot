@@ -995,6 +995,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-30T21:32:13.354846+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Stargazing",
+      "artist": "Myles Smith",
+      "song_key": "stargazing::myles smith",
+      "language": "English",
+      "archetype_id": "celestial_dreamscape_waveform",
+      "original_concept": "A solitary antique brass compass resting on a worn leather map slowly unlocks as shafts of warm golden sunbeams pierce through a dusty attic window, scattering glowing constellations across the wooden floorboards.",
+      "palette_primary": "#E6C687",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 1.1,
+      "style_parity_score": 1.1,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

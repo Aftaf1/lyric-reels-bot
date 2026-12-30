@@ -619,8 +619,8 @@ def run(
         print(f"[lyric_sync] Loading Faster-Whisper model='{model_size}' (CPU, int8)...")
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-        prompt_seed = (canonical_text[:300] if canonical_text else "Tum se hi") + " Arijit Singh"
-        lang_code = whisper_lang or "hi"
+        prompt_seed = (canonical_text[:300] if canonical_text else "All this time I wasted") + " Editorial"
+        lang_code = whisper_lang or "en"
         print(f"[lyric_sync] Transcribing {wav_path.name} with word-level timestamps (lang={lang_code})...")
         segments, info = model.transcribe(
             str(wav_path),
@@ -631,8 +631,8 @@ def run(
             vad_filter=True,
             beam_size=5,
             condition_on_previous_text=False,
-            no_speech_threshold=0.4,
-            compression_ratio_threshold=2.4,
+            no_speech_threshold=0.2,
+            compression_ratio_threshold=2.2,
         )
         lang_out = getattr(info, "language", None) or lang_code or detected_lang
         raw_words: list[dict[str, Any]] = []
@@ -717,7 +717,7 @@ def run(
     except Exception as exc:  # noqa: BLE001
         print(f"[lyric_sync] Faster-Whisper failed ({exc}); falling back to metaphor_plan phrases.")
 
-    if not phrases:
+    if not phrases or (canonical_text and not any(canonical_text.lower()[:10] in " ".join(w["word"] for w in words).lower() for w in words)):
         words, phrases, source = _fallback_from_metaphor_plan(metaphor_plan, duration_sec)
 
     payload = {

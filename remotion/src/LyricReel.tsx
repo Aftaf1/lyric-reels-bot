@@ -1317,8 +1317,12 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const driveNormEnergy = sampleNormalizedCurve(activeMotionCurve, t, hookDur, 0.5);
   const motionBoost = Math.max(0, Math.min(1.0, motionEnergy * 5.2));
 
+  const pacingRefDur = Number(pacingBp?.analyzed_duration_sec || pacingBp?.duration_sec || 0);
+  const scaledBpCuts = (pacingBp?.cut_timestamps || []).map((rawCt) =>
+    pacingRefDur > 1 && hookDur > pacingRefDur * 1.15 ? (rawCt / pacingRefDur) * hookDur : rawCt,
+  );
   const bpCutTimes = [
-    ...(pacingBp?.cut_timestamps || []),
+    ...scaledBpCuts,
     ...(props.scenes || []).slice(1).map((s) => s.start_sec),
   ];
   const cutImpulse = nearestCutImpulse(t, bpCutTimes);

@@ -1023,6 +1023,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-30T22:23:16.787169+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Beautiful Things",
+      "artist": "Benson Boone",
+      "song_key": "beautiful things::benson boone",
+      "language": "English",
+      "archetype_id": "minimalist_editorial_kinetic",
+      "original_concept": "An isolated wooden writing desk in a minimalist whitewashed room where a single ceramic mug slowly fills with golden morning light, transitioning into an expansive midnight firmament as the vocal plea builds.",
+      "palette_primary": "#F0F6FC",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

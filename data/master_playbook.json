@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-30T19:32:48.611671+00:00",
+  "synthesized_at_utc": "2026-12-30T21:39:27.277358+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed_9_16_vertical",
+    "framing": "Full-bleed 9:16 vertical video with zero letterboxing, immersive Ken Burns scaling (1.13x zoom), and centralized focal composition tailored for mobile viewing.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "cinematic and rhythmic",
-      "rule": "align primary lyric pulse to beat drops with continuous motion"
+      "energy": "Dynamic and rhythmic, matching beat drops with seamless cross-dissolves and swift lyric transitions.",
+      "rule": "Cut strictly on primary transient beats while maintaining continuous visual flow via smooth dissolves."
     },
     "typography_hierarchy": {
-      "display_style": "elegant script serif",
-      "secondary_style": "clean minimalist sans",
-      "placement": "center-third floating",
-      "rule": "maintain high contrast against background plates with soft outer glow"
+      "display_style": "Elegant serif or flowing cursive script with soft outer glow and dimensional depth.",
+      "secondary_style": "Clean, minimal lowercase sans-serif tracking for secondary lyric lines.",
+      "placement": "Centered or lower-third overlay positioned over negative space to maximize readability.",
+      "rule": "Never obscure primary character faces or key visual focal points with text overlays."
     },
     "active_word_highlight": {
-      "style": "subtle gold or white luminance shift with slight scale pulse"
+      "style": "Immediate scale bump (1.15x) paired with high-contrast luminance shift and warm glow on the active lyric word."
     },
     "color_grading": {
-      "contrast_target": "moody cinematic contrast",
+      "contrast_target": "Rich, cinematic contrast with deep shadows and warm highlights.",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "rich desaturated tones with warm golden highlights"
+      "saturation_style": "Desaturated, moody aesthetic with warm amber and cool cinematic undertones."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "immediate high-impact visual frame with centered title typography"
+      "rule": "Immediate visual impact within the first 1.8 seconds featuring high-contrast typography and dynamic motion to capture retention."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to dark with lingering glow"
+      "style": "Smooth fade-out to deep vignette with lingering text echo and gradual audio/visual resolution."
     }
   },
   "recommended_render_defaults": {
@@ -50,7 +50,7 @@
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.13
+    "ken_burns_zoom": 1.16
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

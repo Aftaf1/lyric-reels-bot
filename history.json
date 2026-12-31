@@ -1359,6 +1359,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-31T14:25:49.027857+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Aayi Nai",
+      "artist": "Sachin-Jigar, Pawan Singh, Divya Kumar, Nikhita Gandhi",
+      "song_key": "aayi nai::sachin jigar pawan singh divya kumar nikhita gandhi",
+      "language": "Hindi",
+      "archetype_id": "monsoon_cyan_flash_analog",
+      "original_concept": "An explosive celebratory narrative set in a vibrant dust-laden courtyard at dusk, where traditional earthen pottery shatters in slow motion against flashing neon marigold lights as dancers kick up golden dust to the beat.",
+      "palette_primary": "#FF9900",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 4.6,
+      "style_parity_score": 4.6,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

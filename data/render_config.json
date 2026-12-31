@@ -1,7 +1,7 @@
 {
   "version": 1,
   "aspect_ratio_mode": "full_9_16",
-  "cross_dissolve_sec": 0.5,
+  "cross_dissolve_sec": 0.6,
   "grain_strength": 0.06,
   "vignette_strength": 0.42,
   "glow_intensity": 0.36,

@@ -1300,7 +1300,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Blueprint-driven pacing, motion energy, cut impulses, luminance breathing, and safe zones
   const pacingBp = props.viralBlueprint || props.driveBlueprint;
   const styleBp = props.driveBlueprint || props.viralBlueprint;
-  const bpCutsPerMin = Math.max(25.0, Number(pacingBp?.cuts_per_min || 25.0));
+  const bpCutsPerMin = Math.max(16.0, Number(pacingBp?.cuts_per_min || 22.0));
   const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.14);
   const crossDissolveSec = 0.14;
   const hardCutMode = true;
@@ -1364,11 +1364,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Fade out persistent watermark/credit cleanly before the final white fade-out card so it never bleeds through.
   const watermarkOpacity = interpolate(
     t,
-    [Math.max(0, outroStart - 1.6), Math.max(0, outroStart - 0.05)],
+    [Math.max(0, outroStart - 0.8), Math.max(0, outroStart - 0.15)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const hidePersistentChrome = outroOpacity > 0.001 || t >= outroStart - 0.02;
+  const hidePersistentChrome = outroOpacity > 0.0001 || t >= outroStart - 0.1;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;
@@ -1573,7 +1573,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       ) : null}
 
       {/* Foreground ornate editorial frame (fades cleanly out before white outro card) */}
-      {!hidePersistentChrome && outroOpacity <= 0.005 ? (
+      {!hidePersistentChrome && outroOpacity <= 0.0001 ? (
         <EditorialFrameOverlay
           frameStyle={effectiveFrameStyle}
           accent={palette.accent}

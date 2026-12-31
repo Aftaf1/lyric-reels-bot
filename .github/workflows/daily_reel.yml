@@ -3,7 +3,9 @@ name: Daily Lyric Reel
 on:
   schedule:
     - cron: '0 13 * * *'   # 13:00 UTC (18:30 IST) — daily publish (when finalized) & viral scout sync
-    - cron: '0 */6 * * *'  # Every 6 hours — bootcamp loop until data/pipeline_state.json finalized=true
+  workflow_run:
+    workflows: ["Daily Lyric Reel"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -36,7 +38,7 @@ jobs:
       - name: Determine run mode & check bootcamp finalization/backoff gate
         id: gate
         run: |
-          if [ "${{ github.event.schedule }}" = "0 */6 * * *" ]; then
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
             RUN_MODE="bootcamp"
           elif [ "${{ github.event.schedule }}" = "0 13 * * *" ]; then
             RUN_MODE="daily"

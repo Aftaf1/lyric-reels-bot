@@ -5,7 +5,7 @@
     "max_vision_retries": 4
   },
   "last_bottleneck_category": "vision_motion_pacing_energy",
-  "consecutive_bottleneck_count": 3,
+  "consecutive_bottleneck_count": 4,
   "decisions": [
     {
       "timestamp": "2026-12-28T12:30:36.628495+00:00",
@@ -6211,17 +6211,75 @@
       "validation_note": "py_compile + locked-guard invariants passed",
       "vision_score_at_decision": 6.2,
       "hard_failures_at_decision": 5,
-      "evaluated": false,
-      "reverted": false,
-      "outcome": "pending_next_run",
+      "evaluated": true,
+      "reverted": true,
+      "outcome": "reverted_regression",
       "executive_summary_5lines": [
         "1. Vision critic highlights persistent motion pacing deficits with average shot durations at 15 seconds against a 2.9-second benchmark.",
         "2. Static framing and sluggish cross-dissolves fail to match the fast-paced editorial energy of the 11 reference videos.",
         "3. Boot camp mode permits tuning adjustments to accelerate cut timing and enhance dynamic zoom intensity.",
         "4. Recommended parameter updates tighten cross-dissolves and increase Ken Burns zoom to elevate motion energy.",
         "5. Continued monitoring required to ensure structural alignment with viral reference pacing metrics."
+      ],
+      "evaluated_at_utc": "2026-12-31T02:51:17.219309+00:00",
+      "next_run_vision_score": 1.5,
+      "revert_reason": "Regressed from 6.2 -> 1.5 (hard_failures 5 -> 8); restored ['data/master_playbook.json']."
+    },
+    {
+      "timestamp": "2026-12-31T02:54:21.090679+00:00",
+      "run_mode": "bootcamp",
+      "model_used": "gemini_supervisor:gemini-3.8-flash",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "skipped (non-daily)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (local_cutout)",
+        "vision_critic": "below_gate (1.5, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 6.2,
+        "curr_vision_score": 1.5,
+        "vision_delta": -4.7,
+        "avg_recent_vision_score": 5.69,
+        "avg_recent_plan_score": 8.67,
+        "curr_plan_score": 8.7,
+        "trend_direction": "regressing",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "vision_critic",
+      "bottleneck_category": "vision_motion_pacing_energy",
+      "bottleneck_severity": "critical",
+      "consecutive_bottleneck_count": 4,
+      "runs_since_last_edit": 1,
+      "cooldown_active": false,
+      "reasoning": "The rendered reel acts as an unbroken static slideshow rather than a rapid rhythmic edit, causing massive blind parity failure and hard blueprint cut-rate penalties. Expanding vision retry capacity will grant the self-coder headroom to successfully apply multi-cut segment patches without early rollback.",
+      "recommended_human_action": "Inject high-frequency collage/character cut blueprints into planner and ensure Remotion template splits scene segments every 2-3 seconds rather than rendering static full-duration scenes.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "reverted_previous",
+      "validation_note": "reverted prior regression",
+      "vision_score_at_decision": 1.5,
+      "hard_failures_at_decision": 8,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "reverted_previous",
+      "executive_summary_5lines": [
+        "Vision critic blocked gate with a critical score regression to 1.5/10 due to severe cut-frequency collapse (1.3 vs 17.6 cuts/min).",
+        "Renderer produced a 22.5-second static presentation instead of the required multi-shot layered romance collage.",
+        "Self-code repair loop rolled back on attempt 2 and exhausted retries after an AST search mismatch on attempt 3.",
+        "Bootcamp tuning policy triggered: incrementing max_vision_retries to 3 to provide sufficient repair attempts for complex cut-structure refactoring.",
+        "Upload remains strictly blocked until shot pacing aligns within 15% of reference drive specifications."
       ]
     }
   ],
-  "last_run_utc": "2026-12-31T01:28:07.754064+00:00"
+  "last_run_utc": "2026-12-31T02:54:21.090679+00:00"
 }

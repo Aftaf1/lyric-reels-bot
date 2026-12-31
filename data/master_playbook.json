@@ -45,12 +45,12 @@
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.35,
+    "cross_dissolve_sec": 0.6,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.18
+    "ken_burns_zoom": 1.13
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

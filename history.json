@@ -1107,6 +1107,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-31T02:54:21.104135+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Aisi Hoti Re",
+      "artist": "Sachet Tandon, Parampara Tandon",
+      "song_key": "aisi hoti re::sachet tandon parampara tandon",
+      "language": "Hindi",
+      "archetype_id": "painterly_romance_contrast",
+      "original_concept": "A delicate glass prism resting on a linen windowsill refracts afternoon rays into shimmering pastel spectrums that slowly align into a warm, unified golden thread as two silhouettes merge outside in a quiet courtyard garden.",
+      "palette_primary": "#F7EBE1",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 1.5,
+      "style_parity_score": 1.5,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

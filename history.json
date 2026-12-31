@@ -1499,6 +1499,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-31T23:18:46.294756+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Nadaaniyan",
+      "artist": "Akshath",
+      "song_key": "nadaaniyan::akshath",
+      "language": "Hindi",
+      "archetype_id": "warm_golden_hour_nostalgia",
+      "original_concept": "A sunlit, vintage coastal apartment filled with morning haze, wind-chilled ceramic mugs, and fluttering polaroids capturing hesitant glances turning into an effortless freefall of shared laughter.",
+      "palette_primary": "#FFF4E6",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

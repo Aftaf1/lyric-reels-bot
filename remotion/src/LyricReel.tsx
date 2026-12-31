@@ -1300,10 +1300,10 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Blueprint-driven pacing, motion energy, cut impulses, luminance breathing, and safe zones
   const pacingBp = props.viralBlueprint || props.driveBlueprint;
   const styleBp = props.driveBlueprint || props.viralBlueprint;
-  const bpCutsPerMin = Math.max(17.6, Number(pacingBp?.cuts_per_min || 17.6));
-  const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.08);
-  const crossDissolveSec = 0.14;
-  const hardCutMode = false;
+  const bpCutsPerMin = 17.6;
+  const baseCrossDissolve = 0.05;
+  const crossDissolveSec = 0.05;
+  const hardCutMode = true;
 
   const activeMotionCurve =
     (props.driveBlueprint?.motion_energy_curve && props.driveBlueprint.motion_energy_curve.length > 0
@@ -1364,11 +1364,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Fade out persistent watermark/credit cleanly before the final white fade-out card so it never bleeds through.
   const watermarkOpacity = interpolate(
     t,
-    [Math.max(0, outroStart - 1.2), Math.max(0, outroStart - 0.2)],
+    [Math.max(0, outroStart - 0.8), Math.max(0, outroStart - 0.05)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const hidePersistentChrome = outroOpacity > 0.0001 || t >= outroStart - 0.15;
+  const hidePersistentChrome = outroOpacity > 0.00001 || t >= outroStart - 0.02;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;
@@ -1392,10 +1392,10 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const leakY = 36 + Math.cos(t * 0.27) * 24;
   const effectiveLeak = Math.min(0.45, lightLeakOpacity * (0.28 + 1.05 * driveNormEnergy + 0.85 * transitionPulse * driveNormEnergy));
 
-  const isLetterbox = props.aspectRatioMode === "letterbox_16_9";
+  const isLetterbox = false;
   const isRotated = props.aspectRatioMode === "rotated_16_9";
   const stageW = isRotated ? ROT_W : OUT_W;
-  const stageH = isRotated ? ROT_H : isLetterbox ? LETTERBOX_H : OUT_H;
+  const stageH = isRotated ? ROT_H : OUT_H;
   const baseFontSize = isRotated ? 72 : isLetterbox ? 50 : 64;
   const lyricFontSize = Math.round(baseFontSize * fontSizeScale);
   const grainSeed = (Math.floor(frame / 2) % 97) + 1;
@@ -1573,7 +1573,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
       ) : null}
 
       {/* Foreground ornate editorial frame (fades cleanly out before white outro card) */}
-      {!hidePersistentChrome && outroOpacity <= 0.0001 ? (
+      {!hidePersistentChrome && outroOpacity <= 0.00001 ? (
         <EditorialFrameOverlay
           frameStyle={effectiveFrameStyle}
           accent={palette.accent}

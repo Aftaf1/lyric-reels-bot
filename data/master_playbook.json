@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-31T20:38:06.978674+00:00",
+  "synthesized_at_utc": "2026-12-31T22:28:09.178918+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "Full-bleed 9:16 vertical video with zero letterboxing, immersive Ken Burns slow-pan zoom applied to ambient lyric backdrops.",
+    "framing": "Full-bleed 9:16 vertical video with zero black-bar letterboxing, utilizing subtle Ken Burns scaling (1.13x) across all transitions to maintain constant momentum.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "Cinematic and rhythmic, matching lyrical cadences with smooth cross-dissolves and high-impact micro-cuts.",
-      "rule": "Align cuts precisely with primary beat drops or line transitions while maintaining a consistent atmospheric flow."
+      "energy": "Cinematic and rhythmic, matching beat drops with smooth focal shifts and quick lyrical highlights.",
+      "rule": "Cut strictly on musical downbeats or lyrical transitions with consistent cross-dissolves to eliminate jarring hard jumps."
     },
     "typography_hierarchy": {
-      "display_style": "Elegant serif/script typography with soft outer glow and dimensional depth.",
-      "secondary_style": "Clean minimalist sans-serif for secondary lyrical context.",
-      "placement": "Centered or lower-third overlay with generous negative space to preserve visual subject focus.",
-      "rule": "Ensure high legibility against varied background luminance using subtle drop shadows and contrast blending."
+      "display_style": "Elegant cursive script or bold serif with outer glow and drop shadow for maximum legibility against dark cinematic plates.",
+      "secondary_style": "Clean, tracked-out sans-serif for secondary context or subtitles.",
+      "placement": "Center-weighted or layered dynamically over focal points of the background imagery without obscuring primary visual subjects.",
+      "rule": "Maintain consistent font weights and hierarchy across scenes, ensuring active words pop with elevated luminance."
     },
     "active_word_highlight": {
-      "style": "Dynamic color shift or subtle scale pop on active words synchronized to vocal cadence."
+      "style": "Immediate scale bump (1.15x) paired with a bright warm-white luminance shift and subtle outer halo glow."
     },
     "color_grading": {
-      "contrast_target": "Medium-low cinematic contrast to preserve rich shadow detail in dark moody scenes.",
+      "contrast_target": "Rich cinematic contrast with crushed deep shadows and warm midtone highlights.",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "Muted, desaturated vintage tone with selective warm highlights."
+      "saturation_style": "Deep, moody desaturated tones accented by warm golden or crimson highlights."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "Immediate striking visual and lyrical hook with high-contrast text animation to maximize initial retention."
+      "rule": "Open with an instantly captivating title phrase scaled slightly larger with a rapid fade-in and soft light leak."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "Smooth fade-to-black coupled with a gentle audio tail and fading typography."
+      "style": "Smooth slow fade to dark vignette with lingering letterforms dissolving outward."
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.35,
-    "grain_strength": 0.06,
-    "vignette_strength": 0.42,
-    "glow_intensity": 0.16,
-    "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.18
+    "cross_dissolve_sec": 0.4,
+    "grain_strength": 0.05,
+    "vignette_strength": 0.35,
+    "glow_intensity": 0.15,
+    "light_leak_opacity": 0.12,
+    "ken_burns_zoom": 1.12
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

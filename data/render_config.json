@@ -1,7 +1,7 @@
 {
   "version": 1,
   "aspect_ratio_mode": "full_9_16",
-  "cross_dissolve_sec": 0.5,
+  "cross_dissolve_sec": 0.6,
   "grain_strength": 0.06,
   "vignette_strength": 0.42,
   "glow_intensity": 0.36,
@@ -9,7 +9,7 @@
   "scrim_opacity": 0.35,
   "font_size_scale": 1.1,
   "word_gap_em": 0.28,
-  "active_word_scale": 1.15,
+  "active_word_scale": 1.16,
   "ken_burns_zoom": 1.15,
   "particle_count": 18,
   "outro_duration_sec": 1.4,

@@ -1301,9 +1301,9 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const pacingBp = props.viralBlueprint || props.driveBlueprint;
   const styleBp = props.driveBlueprint || props.viralBlueprint;
   const bpCutsPerMin = Math.max(17.6, Number(pacingBp?.cuts_per_min || 17.6));
-  const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.05);
-  const crossDissolveSec = 0.05;
-  const hardCutMode = true;
+  const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.08);
+  const crossDissolveSec = 0.14;
+  const hardCutMode = false;
 
   const activeMotionCurve =
     (props.driveBlueprint?.motion_energy_curve && props.driveBlueprint.motion_energy_curve.length > 0
@@ -1364,11 +1364,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Fade out persistent watermark/credit cleanly before the final white fade-out card so it never bleeds through.
   const watermarkOpacity = interpolate(
     t,
-    [Math.max(0, outroStart - 0.8), Math.max(0, outroStart - 0.15)],
+    [Math.max(0, outroStart - 1.2), Math.max(0, outroStart - 0.2)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const hidePersistentChrome = outroOpacity > 0.0001 || t >= outroStart - 0.1;
+  const hidePersistentChrome = outroOpacity > 0.0001 || t >= outroStart - 0.15;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;

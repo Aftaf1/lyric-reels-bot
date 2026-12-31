@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-31T16:52:43.532550+00:00",
+  "synthesized_at_utc": "2026-12-31T18:47:30.222081+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "Full-bleed 9:16 vertical video with zero letterboxing, maintaining edge-to-edge immersive visual coverage.",
+    "framing": "Full-bleed 9:16 vertical video composition utilizing slow Ken Burns zoom effects on atmospheric cinematic stills and fantasy artwork, maintaining zero letterboxing.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "Cinematic and rhythmic, matching beat drops with smooth transitions and dynamic visual tempo.",
-      "rule": "Sync visual cuts and lyric reveals precisely to key audio transients while maintaining a consistent emotional momentum."
+      "energy": "Moody, rhythmic, and hypnotic with smooth transitions synchronized to lyrical phrasing and musical beats.",
+      "rule": "Maintain consistent visual flow with seamless cross-dissolves and subtle camera pushes to enhance emotional depth without jarring cuts."
     },
     "typography_hierarchy": {
-      "display_style": "Elegant handwritten cursive or dramatic stylized serif for primary emotive lyric lines.",
-      "secondary_style": "Clean, understated sans-serif for contextual subtext or secondary phrases.",
-      "placement": "Center-weighted or lower-third positioning, optimized for maximum legibility over complex backgrounds.",
-      "rule": "Ensure high contrast between text elements and background imagery with subtle outer glows or drop shadows."
+      "display_style": "Elegant serif or flowing handwritten script with a soft outer glow and dimensional drop shadow for primary lyrical phrases.",
+      "secondary_style": "Clean, lightweight sans-serif or classic serif for subtitles and secondary lines.",
+      "placement": "Center-weighted or dynamically positioned near focal points of the background artwork.",
+      "rule": "Ensure high legibility against complex dark backgrounds by applying gentle backlighting or subtle text stroke."
     },
     "active_word_highlight": {
-      "style": "Dynamic scaling and bright color shift (warm gold or crisp white) on active spoken words to drive engagement."
+      "style": "Immediate scale pop and brightness shift to pure white with an intensified golden or warm accent glow on currently spoken words."
     },
     "color_grading": {
-      "contrast_target": "Medium-high cinematic contrast with deep, rich shadows and controlled highlights.",
+      "contrast_target": "Rich, deep shadows balanced with warm cinematic highlights and desaturated midtones.",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "Moody, desaturated tones accented by warm golden or crimson highlights to evoke a romantic/fantasy atmosphere."
+      "saturation_style": "Subdued, cinematic palette favoring dark crimsons, antique golds, midnight blues, and deep sepia tones."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "Open with an arresting visual centerpiece and an immediate stylized title word to capture viewer attention within the first two seconds."
+      "rule": "Open with an instantly captivating cinematic frame paired with an arresting, glowing title card to immediately secure viewer retention."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "Gradual fade to deep shadow with a lingering central typographic element and smooth audio tail."
+      "style": "Gradual fade-to-black accompanied by a slow zoom out and soft light dissipation for a polished, resonant conclusion."
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.4,
+    "cross_dissolve_sec": 0.35,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.18
+    "ken_burns_zoom": 1.2
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,
@@ -305,7 +305,7 @@
   "synthesis_source": "gemini:gemini-3.5-flash-lite",
   "duration_policy": "style_only_ignore_reference_total_duration",
   "supervisor_weights": {
-    "framing": 1.2,
+    "framing": 1.8,
     "lyrics": 1.8,
     "motion_pacing": 1.8,
     "typography": 1.8,

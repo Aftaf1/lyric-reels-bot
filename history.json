@@ -1079,6 +1079,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-31T01:28:07.771321+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Aisi Hoti Hai Rehna",
+      "artist": "Anuv Jain",
+      "song_key": "aisi hoti hai rehna::anuv jain",
+      "language": "Hindi",
+      "archetype_id": "warm_golden_hour_nostalgia",
+      "original_concept": "An intimate visual journey through a dimly lit bedroom where dried wildflowers pressed inside heavy vintage poetry books slowly scatter their petals across handmade paper letters as golden window light shifts with the evening tide.",
+      "palette_primary": "#F4A261",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-30T23:16:12.425773+00:00",
+  "synthesized_at_utc": "2026-12-31T00:32:07.423140+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_bleed 9:16 vertical orientation optimized for immersive mobile viewing without letterboxing",
+    "framing": "full_9_16",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "dynamic cinematic flow with rhythmic lyrical beats",
-      "rule": "match cuts and word reveals to musical transients while maintaining fluid visual transitions"
+      "energy": "dynamic",
+      "rule": "match dynamic beat drops with quick visual transitions while maintaining smooth rhythmic lyric reveals"
     },
     "typography_hierarchy": {
-      "display_style": "bold glowing script or elegant serif with soft outer glow",
-      "secondary_style": "clean minimalist sans-serif for secondary text",
-      "placement": "centered or dynamic lower-third positioning tracking focal points",
-      "rule": "maintain high contrast against background plates with drop shadows and multi-layered glowing strokes"
+      "display_style": "elegant script / serif",
+      "secondary_style": "minimal clean sans",
+      "placement": "center-lower third",
+      "rule": "maintain high contrast against background imagery with subtle outer glow or drop shadow"
     },
     "active_word_highlight": {
-      "style": "bright golden or pure white luminescence with subtle scale pulse on active syllables"
+      "style": "bright golden-white glow with smooth pop-scale animation"
     },
     "color_grading": {
-      "contrast_target": "rich cinematic contrast with deep cinematic blacks and warm vintage highlights",
+      "contrast_target": "cinematic rich contrast",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "desaturated moody tone with selective warm golden or cool blue accents"
+      "saturation_style": "moody desaturated tones with warm golden highlights"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "high-impact visual opening featuring scale push and immediate lyrical anchor to capture attention instantly"
+      "rule": "start with a high-impact cinematic visual paired with title card animation to maximize retention in the first 2 seconds"
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "smooth fade to deep atmospheric vignette with lingering glow and slow zoom deceleration"
+      "style": "gentle fade to dark vignette with lingering glow on final lyric"
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.45,
+    "cross_dissolve_sec": 0.35,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.16
+    "ken_burns_zoom": 1.18
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

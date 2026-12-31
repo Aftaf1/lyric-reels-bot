@@ -1275,6 +1275,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-31T11:29:30.196527+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "That's So True",
+      "artist": "Gracie Abrams",
+      "song_key": "that s so true::gracie abrams",
+      "language": "English",
+      "archetype_id": "midnight_blue_velvet_cinema",
+      "original_concept": "A solitary ceramic teacup resting on a rain-streaked midnight windowpane slowly fractures outward as warm amber light bleeds through the cracks, mapping the painful transition from forced numbness to sharp, aching self-realization.",
+      "palette_primary": "#E2E8F0",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

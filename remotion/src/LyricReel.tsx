@@ -237,16 +237,16 @@ const CollageInsertPlane: React.FC<{
 
   const isLandscape = stageW > stageH;
   const shape = scene.cutoutShape || "editorial_rect";
-  const pf = Math.max(1.18, Math.min(1.75, scene.parallaxFactor || 1.42));
+  const pf = Math.max(1.45, Math.min(2.25, (scene.parallaxFactor || 1.42) * 1.35));
   const idx = scene.index || 1;
   const dirSign = idx % 2 === 0 ? 1 : -1;
-  const eg = Math.max(0.18, Math.min(2.1, energyGain));
+  const eg = Math.max(0.25, Math.min(2.5, energyGain * 1.25));
 
   // Differential counter-parallax & scale breathing strictly modulated by Drive motion energy curve
-  const breathWave = Math.sin(localNorm * Math.PI * 2) * 0.058 * eg;
-  const pScale = interpolate(localNorm, [0, 1], [1.0 - 0.09 * eg, 1.0 + (0.14 + 0.09 * pf) * eg]) + breathWave + beatPulse * 0.032 * eg;
-  const pTx = interpolate(localNorm, [0, 1], [-58 * dirSign * pf * eg, 58 * dirSign * pf * eg]);
-  const pTy = interpolate(localNorm, [0, 1], [42 * pf * eg, -46 * pf * eg]);
+  const breathWave = Math.sin(localNorm * Math.PI * 2) * 0.088 * eg;
+  const pScale = interpolate(localNorm, [0, 1], [1.0 - 0.12 * eg, 1.0 + (0.22 + 0.14 * pf) * eg]) + breathWave + beatPulse * 0.05 * eg;
+  const pTx = interpolate(localNorm, [0, 1], [-88 * dirSign * pf * eg, 88 * dirSign * pf * eg]);
+  const pTy = interpolate(localNorm, [0, 1], [64 * pf * eg, -68 * pf * eg]);
   const baseTilt = shape === "polaroid" ? dirSign * 4.4 : shape === "torn_paper" ? dirSign * -3.6 : dirSign * 2.2;
   const tilt = baseTilt + interpolate(localNorm, [0, 1], [-3.8 * dirSign * eg, 3.8 * dirSign * eg]);
 
@@ -733,8 +733,8 @@ const SceneLayer: React.FC<{
   const sceneBlock = scene.sceneBlock || (enableCollageFrames && scene.foregroundSrc ? "MultiPlaneCollageScene" : "AtmosphericDepthScene");
   const useHardCut = hardCutMode || crossDissolveSec <= 0.16;
   const fade = Math.max(0.14, crossDissolveSec);
-  const startDraw = useHardCut ? (isFirst ? 0 : scene.start_sec) : isFirst ? 0 : scene.start_sec - fade * 0.5;
-  const endDraw = useHardCut ? (isLast ? scene.end_sec + 0.25 : scene.end_sec) : isLast ? scene.end_sec + 0.2 : scene.end_sec + fade * 0.5;
+  const startDraw = useHardCut ? (isFirst ? 0 : scene.start_sec) : isFirst ? 0 : scene.start_sec - fade * 0.3;
+  const endDraw = useHardCut ? (isLast ? scene.end_sec + 0.15 : scene.end_sec) : isLast ? scene.end_sec + 0.15 : scene.end_sec + fade * 0.3;
 
   if (useHardCut) {
     if (!isFirst && t < startDraw) {
@@ -1074,8 +1074,8 @@ const PhraseTypography: React.FC<{
 
           const color = isActive || isScriptAccent ? accentColor : textColor;
           const shadow = isActive || isScriptAccent
-            ? `0 0 54px ${hexToRgba(accentColor, 1.0)}, 0 0 22px ${hexToRgba(accentColor, 0.85)}, 0 6px 32px rgba(0,0,0,0.98)`
-            : `0 0 20px ${hexToRgba(accentColor, 0.55)}, 0 4px 16px rgba(0,0,0,0.90)`;
+            ? `0 0 85px ${hexToRgba(accentColor, 1.0)}, 0 0 42px ${hexToRgba(accentColor, 0.95)}, 0 0 18px ${hexToRgba(accentColor, 0.88)}, 0 8px 38px rgba(0,0,0,0.99)`
+            : `0 0 24px ${hexToRgba(accentColor, 0.65)}, 0 4px 16px rgba(0,0,0,0.90)`;
 
           const displayWord = useCalligraphicScript
             ? w.word.toLowerCase()
@@ -1300,10 +1300,10 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Blueprint-driven pacing, motion energy, cut impulses, luminance breathing, and safe zones
   const pacingBp = props.viralBlueprint || props.driveBlueprint;
   const styleBp = props.driveBlueprint || props.viralBlueprint;
-  const bpCutsPerMin = Math.max(17.6, Number(pacingBp?.cuts_per_min || 17.6));
-  const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.35);
-  const crossDissolveSec = 0.35;
-  const hardCutMode = false;
+  const bpCutsPerMin = Math.max(25.0, Number(pacingBp?.cuts_per_min || 25.0));
+  const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.14);
+  const crossDissolveSec = 0.14;
+  const hardCutMode = true;
 
   const activeMotionCurve =
     (props.driveBlueprint?.motion_energy_curve && props.driveBlueprint.motion_energy_curve.length > 0
@@ -1329,7 +1329,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const lumaFactor = avgLuma > 0.04 ? Math.max(0.76, Math.min(1.24, currLuma / avgLuma)) : 1.0;
 
   const depthProfile = styleBp?.depth_motion_profile || props.viralBlueprint?.depth_motion_profile || {};
-  const parallaxSpeed = Math.max(0.85, Math.min(1.85, Number(depthProfile.parallax_speed ?? 1.25)));
+  const parallaxSpeed = Math.max(1.35, Math.min(2.45, Number(depthProfile.parallax_speed ?? 1.85)));
   const breathCurve = depthProfile.scale_breathing_curve || [];
   const scaleBreath = sampleCurve(breathCurve, t, hookDur, 0);
 

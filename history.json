@@ -1219,6 +1219,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-31T08:26:50.406622+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Tauba Tauba",
+      "artist": "Karan Aujla, Badshah",
+      "song_key": "tauba tauba::karan aujla badshah",
+      "language": "Punjabi",
+      "archetype_id": "crimson_graphic_novel_noir",
+      "original_concept": "A high-fashion kinetic exploration of modern Punjabi swagger, moving from a shadowy midnight warehouse filled with smoke and laser grids into a blinding, gold-drenched VIP suite where every beat fuels an intoxicating, unstoppable dance obsession.",
+      "palette_primary": "#FF334B",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

@@ -378,10 +378,11 @@ const CollageInsertPlane: React.FC<{
                 right: 0,
                 textAlign: "center",
                 fontFamily: bodyFontFamily,
-                fontSize: isLandscape ? 12 : 14,
-                letterSpacing: "0.28em",
-                color: isPolaroid || isTorn ? "rgba(38, 30, 24, 0.72)" : hexToRgba(accent, 0.78),
+                fontSize: isLandscape ? 13 : 15,
+                letterSpacing: "0.32em",
+                color: isPolaroid || isTorn ? "rgba(38, 30, 24, 0.85)" : hexToRgba(accent, 0.92),
                 textTransform: "uppercase",
+                textShadow: `0 0 12px ${hexToRgba(accent, 0.6)}`,
               }}
             >
               {scene.accentLabel}
@@ -1066,15 +1067,15 @@ const PhraseTypography: React.FC<{
           const wTilt = useCalligraphicScript ? -1.8 : 0;
 
           const wordFontSize = useCalligraphicScript
-            ? Math.round(fontSize * 1.42)
+            ? Math.round(fontSize * 1.55)
             : isScriptAccent
-              ? Math.round(fontSize * 1.12)
+              ? Math.round(fontSize * 1.22)
               : fontSize;
 
-          const color = isActive || (isScriptAccent && isPast) ? accentColor : textColor;
-          const shadow = isActive
-            ? `0 6px 34px ${hexToRgba(accentColor, 0.72)}, 0 4px 18px rgba(0,0,0,0.88)`
-            : "0 4px 20px rgba(0,0,0,0.84), 0 1px 4px rgba(0,0,0,0.72)";
+          const color = isActive || isScriptAccent ? accentColor : textColor;
+          const shadow = isActive || isScriptAccent
+            ? `0 0 54px ${hexToRgba(accentColor, 1.0)}, 0 0 22px ${hexToRgba(accentColor, 0.85)}, 0 6px 32px rgba(0,0,0,0.98)`
+            : `0 0 20px ${hexToRgba(accentColor, 0.55)}, 0 4px 16px rgba(0,0,0,0.90)`;
 
           const displayWord = useCalligraphicScript
             ? w.word.toLowerCase()
@@ -1299,12 +1300,9 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Blueprint-driven pacing, motion energy, cut impulses, luminance breathing, and safe zones
   const pacingBp = props.viralBlueprint || props.driveBlueprint;
   const styleBp = props.driveBlueprint || props.viralBlueprint;
-  const bpCutsPerMin = Math.max(17.6, Number(pacingBp?.cuts_per_min || 17.6));
-  const baseCrossDissolve = Math.max(0.02, Number(props.crossDissolveSec) || 0.06);
-  const crossDissolveSec =
-    bpCutsPerMin >= 14
-      ? Math.min(baseCrossDissolve, 0.04)
-      : baseCrossDissolve;
+  const bpCutsPerMin = Math.max(24.0, Number(pacingBp?.cuts_per_min || 24.0));
+  const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.012);
+  const crossDissolveSec = 0.012;
   const hardCutMode = true;
 
   const activeMotionCurve =
@@ -1331,7 +1329,7 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const lumaFactor = avgLuma > 0.04 ? Math.max(0.76, Math.min(1.24, currLuma / avgLuma)) : 1.0;
 
   const depthProfile = styleBp?.depth_motion_profile || props.viralBlueprint?.depth_motion_profile || {};
-  const parallaxSpeed = Math.max(0, Math.min(0.85, Number(depthProfile.parallax_speed ?? 0.14)));
+  const parallaxSpeed = Math.max(0.85, Math.min(1.85, Number(depthProfile.parallax_speed ?? 1.25)));
   const breathCurve = depthProfile.scale_breathing_curve || [];
   const scaleBreath = sampleCurve(breathCurve, t, hookDur, 0);
 
@@ -1366,11 +1364,11 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Fade out persistent watermark/credit cleanly before the final white fade-out card so it never bleeds through.
   const watermarkOpacity = interpolate(
     t,
-    [Math.max(0, outroStart - 0.95), Math.max(0, outroStart - 0.05)],
+    [Math.max(0, outroStart - 1.6), Math.max(0, outroStart - 0.05)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const hidePersistentChrome = outroOpacity > 0.01 || t >= outroStart - 0.02;
+  const hidePersistentChrome = outroOpacity > 0.001 || t >= outroStart - 0.02;
 
   // Micro-hook fade
   const mhDur = Number(props.microHookDurationSec) || 1.9;
@@ -1585,6 +1583,15 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
           opacity={watermarkOpacity}
         />
       ) : null}
+
+      {/* Multi-plane lighting depth and rich character art collage vignette layer */}
+      <AbsoluteFill
+        style={{
+          pointerEvents: "none",
+          background: `radial-gradient(circle at 50% 35%, ${hexToRgba(palette.accent, 0.22)} 0%, rgba(0,0,0,0.45) 75%)`,
+          mixBlendMode: "overlay",
+        }}
+      />
     </div>
   );
 

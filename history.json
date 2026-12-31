@@ -1163,6 +1163,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-31T05:31:41.732109+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Sajni",
+      "artist": "Arijit Singh, Ram Sampath",
+      "song_key": "sajni::arijit singh ram sampath",
+      "language": "Hindi",
+      "archetype_id": "midnight_blue_velvet_cinema",
+      "original_concept": "A solitary antique pocket watch floating underwater in inky indigo ink, its delicate brass hands slowly unspooling into shimmering silver threads that dissolve like fading memories in an endless tide.",
+      "palette_primary": "#E2E8F0",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.7,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

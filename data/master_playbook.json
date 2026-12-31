@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-31T12:37:49.843055+00:00",
+  "synthesized_at_utc": "2026-12-31T15:18:46.212667+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "Full-bleed 9:16 vertical video with zero letterboxing, maintaining edge-to-edge immersive visual coverage and dynamic character framing.",
+    "framing": "Full-bleed 9:16 vertical video with zero letterboxing or pillarboxing, utilizing continuous background motion and centered character framing.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "Cinematic and rhythmic, synchronized with lyric drops and ambient musical cadence.",
-      "rule": "Blend slow atmospheric zooms with rapid beat-synced text flashes to retain viewer retention."
+      "energy": "Dynamic and emotive, balancing slow cinematic pans with rapid word-synced lyrical reveals.",
+      "rule": "Align scene transitions precisely with major musical beats while keeping lyric cuts tightly synced to vocal delivery."
     },
     "typography_hierarchy": {
-      "display_style": "Elegant serif or flowing cursive font with subtle inner glow and soft outer drop shadow for maximum legibility.",
-      "secondary_style": "Clean minimalist sans-serif for contextual lyrics and secondary accents.",
-      "placement": "Centered or dynamically tracking near focal action points without obstructing primary subject faces.",
-      "rule": "Emphasize emotional focal words with increased scale and higher luminous weight."
+      "display_style": "Elegant serif or flowing script font with soft outer glow and subtle inner shadow for depth.",
+      "secondary_style": "Clean, minimalist sans-serif for secondary captions or subtitles positioned near the lower third.",
+      "placement": "Center-weighted overlay intersecting focal points of the background imagery.",
+      "rule": "Never obscure key character faces or primary focal points; keep main lyrical elements scaled dynamically based on word length."
     },
     "active_word_highlight": {
-      "style": "Bright warm gold or pristine white highlight with soft bloom on active lyric tokens."
+      "style": "Bright white or warm gold color shift with scale pulsation and soft directional bloom on the currently spoken word."
     },
     "color_grading": {
-      "contrast_target": "Medium-high theatrical contrast with rich deep shadows and warm romantic highlights.",
+      "contrast_target": "Medium-high cinematic contrast with deep crushed blacks and rich saturated highlights.",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "Desaturated cinematic tones with golden amber and moody crimson undertones."
+      "saturation_style": "Rich, moody tone with warm cinematic amber/gold highlights and cool shadowy undertones."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "Open with an instantly arresting high-contrast visual and the first lyric fragment scaling up to hook scrollers."
+      "rule": "Start with an immediate high-impact visual frame paired with an arresting primary lyric line and subtle zoom-in to maximize initial viewer retention."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "Smooth fade to deep vignette with lingering golden ambient glow on the final title card."
+      "style": "Smooth fade-out to deep shadows with lingering text glow and gentle scale deceleration."
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.6,
+    "cross_dissolve_sec": 0.45,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.13
+    "ken_burns_zoom": 1.15
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,
@@ -309,7 +309,7 @@
     "lyrics": 1.8,
     "motion_pacing": 1.8,
     "typography": 1.8,
-    "active_word_highlight": 1.5,
+    "active_word_highlight": 1.6,
     "color_and_outro": 1.2
   }
 }

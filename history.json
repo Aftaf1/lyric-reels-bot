@@ -1135,6 +1135,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2026-12-31T04:11:32.428381+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Aayi Nai",
+      "artist": "Sachin-Jigar, Pawan Singh, Simran Choudhary, Divya Kumar",
+      "song_key": "aayi nai::sachin jigar pawan singh simran choudhary divya kumar",
+      "language": "Hindi",
+      "archetype_id": "monsoon_cyan_flash_analog",
+      "original_concept": "A high-speed kinetic journey through an empty, mirror-floored royal banquet hall at dusk that violently transforms into a neon-drenched, floor-shaking modern wedding celebration as percussion drops.",
+      "palette_primary": "#FF3366",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.6,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.9,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-31T00:32:07.423140+00:00",
+  "synthesized_at_utc": "2026-12-31T03:31:10.289848+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "full_9_16",
+    "framing": "Full-bleed 9:16 vertical video with zero letterboxing, optimized for immersive mobile viewing with edge-to-edge cinematic framing.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "dynamic",
-      "rule": "match dynamic beat drops with quick visual transitions while maintaining smooth rhythmic lyric reveals"
+      "energy": "Dynamic and emotional, balancing slow moody ambient breathing space with punchy beat-synced kinetic text cuts.",
+      "rule": "Cut strictly on lyric syllabic cadence and musical drops, maintaining consistent momentum without feeling frantic."
     },
     "typography_hierarchy": {
-      "display_style": "elegant script / serif",
-      "secondary_style": "minimal clean sans",
-      "placement": "center-lower third",
-      "rule": "maintain high contrast against background imagery with subtle outer glow or drop shadow"
+      "display_style": "Elegant handwritten script or heavy cinematic serif with soft outer glow and dimensional depth.",
+      "secondary_style": "Clean, minimal lowercase tracked-out sans-serif for contextual lyrics and secondary phrases.",
+      "placement": "Center-weighted or lower-third overlay positioned dynamically to interact with foreground character framing.",
+      "rule": "Never obscure key character faces or focal points; animate typography smoothly into frame matching camera motion."
     },
     "active_word_highlight": {
-      "style": "bright golden-white glow with smooth pop-scale animation"
+      "style": "Bright warm luminance or distinct stylistic pop on the currently sung word, paired with a subtle scale punch (1.05x)."
     },
     "color_grading": {
-      "contrast_target": "cinematic rich contrast",
+      "contrast_target": "Rich cinematic contrast with deep, crushed blacks and glowing warm highlights.",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "moody desaturated tones with warm golden highlights"
+      "saturation_style": "Muted, desaturated vintage tone palette with selective warmth in skin tones and golden hour highlights."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "start with a high-impact cinematic visual paired with title card animation to maximize retention in the first 2 seconds"
+      "rule": "Open with an immediate high-impact visual flash and lyric hook to anchor viewer attention within the first 2 seconds."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "gentle fade to dark vignette with lingering glow on final lyric"
+      "style": "Smooth fade to deep vignette with lingering text dissolution and ambient audio tail."
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.6,
+    "cross_dissolve_sec": 0.4,
     "grain_strength": 0.06,
     "vignette_strength": 0.42,
     "glow_intensity": 0.16,
     "light_leak_opacity": 0.14,
-    "ken_burns_zoom": 1.13
+    "ken_burns_zoom": 1.15
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

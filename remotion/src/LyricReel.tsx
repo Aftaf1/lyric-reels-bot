@@ -1300,10 +1300,10 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   // Blueprint-driven pacing, motion energy, cut impulses, luminance breathing, and safe zones
   const pacingBp = props.viralBlueprint || props.driveBlueprint;
   const styleBp = props.driveBlueprint || props.viralBlueprint;
-  const bpCutsPerMin = Math.max(24.0, Number(pacingBp?.cuts_per_min || 24.0));
-  const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.012);
-  const crossDissolveSec = 0.012;
-  const hardCutMode = true;
+  const bpCutsPerMin = Math.max(17.6, Number(pacingBp?.cuts_per_min || 17.6));
+  const baseCrossDissolve = Math.max(0.01, Number(props.crossDissolveSec) || 0.35);
+  const crossDissolveSec = 0.35;
+  const hardCutMode = false;
 
   const activeMotionCurve =
     (props.driveBlueprint?.motion_energy_curve && props.driveBlueprint.motion_energy_curve.length > 0

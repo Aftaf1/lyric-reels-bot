@@ -1,12 +1,13 @@
 {
   "version": 1,
-  "last_run_utc": "2026-12-30T15:15:49.790813+00:00",
-  "last_auto_edit_utc": "2026-12-30T15:15:49.790813+00:00",
+  "last_run_utc": "2026-12-31T15:13:47.917564+00:00",
+  "last_auto_edit_utc": "2026-12-31T15:13:47.917564+00:00",
   "last_processed_run_id": "",
   "consecutive_hard_failures": 0,
   "escalated": false,
   "auto_edit_timestamps_utc": [
-    "2026-12-30T15:15:49.790813+00:00"
+    "2026-12-30T15:15:49.790813+00:00",
+    "2026-12-31T15:13:47.917564+00:00"
   ],
   "events": [
     {
@@ -23,6 +24,24 @@
           "hindi aesthetic lyric reel",
           "hindi lyric edit vertical",
           "punjabi aesthetic status lyrics"
+        ]
+      },
+      "action_note": "py_compile + locked-guard invariants passed"
+    },
+    {
+      "timestamp": "2026-12-31T15:13:47.917564+00:00",
+      "event_name": "schedule",
+      "run_id": "",
+      "category": "missing_trending_clip",
+      "severity": "warning",
+      "evidence": "Daily health check: no cached trending clip found in .cache/trending_ref/ or assets/trending_ref/.",
+      "applied_diff": {
+        "watchlist_niche_queries": [
+          "aesthetic song lyrics edits",
+          "hindi aesthetic lyric reel",
+          "hindi lyric edit vertical",
+          "punjabi aesthetic status lyrics",
+          "punjabi lyrics reel"
         ]
       },
       "action_note": "py_compile + locked-guard invariants passed"

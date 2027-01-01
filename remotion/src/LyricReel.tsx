@@ -972,9 +972,9 @@ const PhraseTypography: React.FC<{
 
   const activeIndex = phrases.findIndex((p, idx) => {
     const start = idx === 0 ? Math.max(p.start_sec, delayFirstStartSec) : p.start_sec;
-    const nextStart = idx < phrases.length - 1 ? phrases[idx + 1].start_sec : p.end_sec + 0.6;
-    const end = Math.min(nextStart, p.end_sec + 0.35);
-    return t >= start - 0.14 && t <= end + 0.25;
+    const nextStart = idx < phrases.length - 1 ? phrases[idx + 1].start_sec : p.end_sec + 0.3;
+    const end = Math.min(nextStart, p.end_sec + 0.15);
+    return t >= start - 0.05 && t <= end + 0.15;
   });
 
   if (activeIndex < 0) return null;
@@ -983,11 +983,11 @@ const PhraseTypography: React.FC<{
   const nextStart = activeIndex < phrases.length - 1 ? phrases[activeIndex + 1].start_sec : phrase.end_sec + 0.6;
   const pEnd = Math.min(nextStart, phrase.end_sec + 0.35);
 
-  const localFrame = Math.max(0, Math.round((t - (pStart - 0.1)) * fps));
+  const localFrame = Math.max(0, Math.round((t - (pStart - 0.05)) * fps));
   const enterSpring = spring({
     frame: localFrame,
     fps,
-    config: { damping: 18, stiffness: 105, mass: 0.9 },
+    config: { damping: 14, stiffness: 260, mass: 0.5 },
   });
   const enterOpacity = interpolate(t, [pStart - 0.12, pStart + 0.18], [0, 1], {
     extrapolateLeft: "clamp",
@@ -1013,15 +1013,15 @@ const PhraseTypography: React.FC<{
   const nonLatin = hasNativeOverride || hasNonLatinScript(phrase.text);
   const scriptIndices = pickScriptAccentIndices(words, phrase.index || activeIndex);
 
-  // Subtle editorial offset inside blueprint-measured safe frame instead of flat centered subtitles
+  // Dynamic off-center editorial typography with mixed serif/script hierarchy
   const alignCycle = activeIndex % 3;
-  const alignJustify = alignCycle === 0 ? "center" : alignCycle === 1 ? "flex-start" : "flex-end";
-  const textAlign = alignCycle === 0 ? "center" : alignCycle === 1 ? "left" : "right";
-  const bandShiftPct = Math.max(-18, Math.min(18, (verticalCenterPct - 50) * 0.75));
-  const cycleShiftPct = alignCycle === 1 ? 5 : alignCycle === 2 ? -3 : 1;
-  const padLeftPct = Math.max(7, Math.min(18, safeZoneLeftPct));
-  const padRightPct = Math.max(7, Math.min(18, safeZoneRightPct));
-  const padTop = `${Math.max(0, bandShiftPct + cycleShiftPct).toFixed(1)}%`;
+  const alignJustify = "flex-start";
+  const textAlign = "left";
+  const bandShiftPct = Math.max(-24, Math.min(24, (verticalCenterPct - 50) * 1.1));
+  const cycleShiftPct = alignCycle === 1 ? 12 : alignCycle === 2 ? -10 : 4;
+  const padLeftPct = Math.max(8, Math.min(22, safeZoneLeftPct + 4));
+  const padRightPct = Math.max(8, Math.min(22, safeZoneRightPct + 4));
+  const padTop = `${Math.max(-10, bandShiftPct + cycleShiftPct).toFixed(1)}%`;
 
   return (
     <AbsoluteFill
@@ -1051,9 +1051,9 @@ const PhraseTypography: React.FC<{
         {words.map((w, wi) => {
           const wStart = w.start;
           const wEnd = Math.max(wStart + 0.08, w.end);
-          const isActive = t >= wStart - 0.04 && t <= wEnd + 0.1;
-          const isPast = t > wEnd + 0.1;
-          const wordFrame = Math.max(0, Math.round((t - (wStart - 0.06)) * fps));
+          const isActive = t >= wStart - 0.03 && t <= wEnd + 0.06;
+          const isPast = t > wEnd + 0.06;
+          const wordFrame = Math.max(0, Math.round((t - (wStart - 0.03)) * fps));
           const pop = t >= wStart - 0.06
             ? spring({ frame: wordFrame, fps, config: { damping: 12, stiffness: 230, mass: 0.58 } })
             : 0;
@@ -1301,8 +1301,8 @@ export const LyricReel: React.FC<LyricReelProps> = (props) => {
   const pacingBp = props.viralBlueprint || props.driveBlueprint;
   const styleBp = props.driveBlueprint || props.viralBlueprint;
   const bpCutsPerMin = 17.6;
-  const baseCrossDissolve = 0.05;
-  const crossDissolveSec = 0.05;
+  const baseCrossDissolve = 0.02;
+  const crossDissolveSec = 0.02;
   const hardCutMode = true;
 
   const activeMotionCurve =

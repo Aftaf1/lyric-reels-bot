@@ -1527,6 +1527,34 @@
       "dry_run": true,
       "instagram_uploaded": false,
       "gate_status": "NEEDS_REVIEW — Upload Blocked"
+    },
+    {
+      "timestamp": "2027-01-01T00:23:39.568005+00:00",
+      "run_mode": "bootcamp",
+      "song_title": "Aayi Nai",
+      "artist": "Sachin-Jigar, Pawan Singh, Simran Choudhary, Amitabh Bhattacharya",
+      "song_key": "aayi nai::sachin jigar pawan singh simran choudhary amitabh bhattacharya",
+      "language": "Hindi",
+      "archetype_id": "monsoon_cyan_flash_analog",
+      "original_concept": "A high-octane underground dancefloor trapped in midnight neon, where sharp strobe flashes catch hyper-stylized motion blur, glittering disco reflections on wet pavement, and sudden electric pulses of cyan and hot magenta.",
+      "palette_primary": "#FF2A85",
+      "aspect_ratio_mode": "full_9_16",
+      "audio_mode": "original",
+      "branding_mode": "minimal_watermark",
+      "target_total_duration_sec": 45.0,
+      "hook_duration_sec": 43.8,
+      "payoff_requires_extension": false,
+      "duration_source": "gemini_retention_plan",
+      "critic_score": 8.8,
+      "vision_score": 6.2,
+      "style_parity_score": 6.2,
+      "viral_retention_score": null,
+      "blind_parity": false,
+      "approved": false,
+      "post_render_passed": false,
+      "dry_run": true,
+      "instagram_uploaded": false,
+      "gate_status": "NEEDS_REVIEW — Upload Blocked"
     }
   ]
 }

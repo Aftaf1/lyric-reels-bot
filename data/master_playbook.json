@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2026-12-31T22:28:09.178918+00:00",
+  "synthesized_at_utc": "2026-12-31T23:25:30.108579+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "Full-bleed 9:16 vertical video with zero black-bar letterboxing, utilizing subtle Ken Burns scaling (1.13x) across all transitions to maintain constant momentum.",
+    "framing": "Full-bleed 9:16 vertical video composition optimized for mobile screens without any letterboxing, ensuring edge-to-edge visual immersion.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "Cinematic and rhythmic, matching beat drops with smooth focal shifts and quick lyrical highlights.",
-      "rule": "Cut strictly on musical downbeats or lyrical transitions with consistent cross-dissolves to eliminate jarring hard jumps."
+      "energy": "Dynamic and rhythmic, matching beat drops with seamless cross-dissolves and swift visual transitions.",
+      "rule": "Cut strictly on the primary musical transients while maintaining fluid motion continuity across frames."
     },
     "typography_hierarchy": {
-      "display_style": "Elegant cursive script or bold serif with outer glow and drop shadow for maximum legibility against dark cinematic plates.",
-      "secondary_style": "Clean, tracked-out sans-serif for secondary context or subtitles.",
-      "placement": "Center-weighted or layered dynamically over focal points of the background imagery without obscuring primary visual subjects.",
-      "rule": "Maintain consistent font weights and hierarchy across scenes, ensuring active words pop with elevated luminance."
+      "display_style": "Elegant handwritten script or high-contrast gothic serif with soft outer glow and dimensional depth.",
+      "secondary_style": "Clean, tracked-out sans-serif for contextual subtitle info or secondary lyrics.",
+      "placement": "Lower-third to center overlay, tracking dynamically with focal points in the visual background.",
+      "rule": "Never obscure key character faces or primary action subjects; apply soft drop shadows and glowing outlines for maximum legibility over dark backgrounds."
     },
     "active_word_highlight": {
-      "style": "Immediate scale bump (1.15x) paired with a bright warm-white luminance shift and subtle outer halo glow."
+      "style": "Instant scale-up with color transition from muted grey/white to a vibrant warm gold or accent hue, accompanied by a subtle bloom glow."
     },
     "color_grading": {
-      "contrast_target": "Rich cinematic contrast with crushed deep shadows and warm midtone highlights.",
+      "contrast_target": "Medium-high cinematic contrast with deep crushed shadows and preserved highlight details.",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "Deep, moody desaturated tones accented by warm golden or crimson highlights."
+      "saturation_style": "Rich, moody tones emphasizing warm ambers, deep crimsons, and cool cinematic blues against dark, desaturated foundations."
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,21 +36,21 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "Open with an instantly captivating title phrase scaled slightly larger with a rapid fade-in and soft light leak."
+      "rule": "Open with an arresting visual close-up paired with a bold title typographic slam and immediate audio immersion to capture viewer retention instantly."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "Smooth slow fade to dark vignette with lingering letterforms dissolving outward."
+      "style": "Smooth fade to black with a lingering particle drift and gentle typographic dissolve."
     }
   },
   "recommended_render_defaults": {
     "aspect_ratio_mode": "full_9_16",
-    "cross_dissolve_sec": 0.4,
-    "grain_strength": 0.05,
-    "vignette_strength": 0.35,
-    "glow_intensity": 0.15,
-    "light_leak_opacity": 0.12,
-    "ken_burns_zoom": 1.12
+    "cross_dissolve_sec": 0.35,
+    "grain_strength": 0.06,
+    "vignette_strength": 0.36,
+    "glow_intensity": 0.16,
+    "light_leak_opacity": 0.14,
+    "ken_burns_zoom": 1.22
   },
   "technical_stats": {
     "avg_cut_length_sec": 5.36,

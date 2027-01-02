@@ -1,13 +1,11 @@
 {
   "version": 1,
-  "last_run_utc": "2027-01-01T15:12:04.963151+00:00",
+  "last_run_utc": "2027-01-02T14:59:18.010701+00:00",
   "last_auto_edit_utc": "2026-12-31T15:13:47.917564+00:00",
   "last_processed_run_id": "",
   "consecutive_hard_failures": 0,
   "escalated": false,
-  "auto_edit_timestamps_utc": [
-    "2026-12-31T15:13:47.917564+00:00"
-  ],
+  "auto_edit_timestamps_utc": [],
   "events": [
     {
       "timestamp": "2026-12-30T15:15:49.790813+00:00",
@@ -52,6 +50,16 @@
       "category": "bootcamp_paused",
       "severity": "warning",
       "evidence": "Bootcamp paused until 2027-01-02T14:45:58.731194+00:00 (0 reels downloaded across 3 consecutive runs). Not auto-resetting.",
+      "applied_diff": {},
+      "action_note": "non-tunable category `bootcamp_paused` (no speculative or code edit allowed)"
+    },
+    {
+      "timestamp": "2027-01-02T14:59:18.010701+00:00",
+      "event_name": "schedule",
+      "run_id": "",
+      "category": "bootcamp_paused",
+      "severity": "warning",
+      "evidence": "Bootcamp paused until 2027-01-03T14:32:40.473118+00:00 (0 reels downloaded across 4 consecutive runs). Not auto-resetting.",
       "applied_diff": {},
       "action_note": "non-tunable category `bootcamp_paused` (no speculative or code edit allowed)"
     }

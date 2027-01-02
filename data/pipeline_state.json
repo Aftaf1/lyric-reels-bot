@@ -3,12 +3,12 @@
   "best_score": 9.5,
   "bootcamp_rounds": 24,
   "reference_videos_synthesized": 11,
-  "last_run_utc": "2027-01-01T14:45:58.731175+00:00",
+  "last_run_utc": "2027-01-02T14:32:40.473101+00:00",
   "last_run_mode": "daily",
   "last_blind_parity": false,
   "consecutive_failures": 0,
   "consecutive_zero_ref_runs": 0,
-  "consecutive_zero_download_runs": 3,
-  "bootcamp_paused_until_utc": "2027-01-02T14:45:58.731194+00:00",
-  "bootcamp_pause_reason": "0 reels downloaded across 3 consecutive runs"
+  "consecutive_zero_download_runs": 4,
+  "bootcamp_paused_until_utc": "2027-01-03T14:32:40.473118+00:00",
+  "bootcamp_pause_reason": "0 reels downloaded across 4 consecutive runs"
 }

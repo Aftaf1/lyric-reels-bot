@@ -5,63 +5,8 @@
     "max_vision_retries": 4
   },
   "last_bottleneck_category": "scout_blocked",
-  "consecutive_bottleneck_count": 1,
+  "consecutive_bottleneck_count": 2,
   "decisions": [
-    {
-      "timestamp": "2026-12-28T14:57:12.183462+00:00",
-      "run_mode": "bootcamp",
-      "model_used": "gemini_supervisor:gemini-3.8-flash",
-      "gate_status": "NEEDS_REVIEW — Upload Blocked",
-      "agent_health": {
-        "viral_scout": "skipped (non-daily)",
-        "reference_synthesizer": "blocked (0 refs baseline)",
-        "planner": "ok (8.5)",
-        "renderer": "ok (cloudflare_flux)",
-        "vision_critic": "blocked (9.2, 0 refs)"
-      },
-      "score_trends": {
-        "recent_count": 10,
-        "prev_vision_score": 9.2,
-        "curr_vision_score": 9.2,
-        "vision_delta": 0.0,
-        "avg_recent_vision_score": 9.34,
-        "avg_recent_plan_score": 8.7,
-        "curr_plan_score": 8.5,
-        "trend_direction": "flat",
-        "recent_gate_statuses": [
-          "NEEDS_REVIEW — Upload Blocked",
-          "NEEDS_REVIEW — Upload Blocked",
-          "NEEDS_REVIEW — Upload Blocked",
-          "NEEDS_REVIEW — Upload Blocked",
-          "NEEDS_REVIEW — Upload Blocked"
-        ]
-      },
-      "bottleneck_agent": "reference_synthesizer",
-      "bottleneck_category": "reference_sync_missing",
-      "bottleneck_severity": "critical",
-      "consecutive_bottleneck_count": 4,
-      "runs_since_last_edit": null,
-      "cooldown_active": false,
-      "reasoning": "The visual generation stack is performing well at 9.2 polish, but the pipeline is completely blocked from finalization due to zero ingested reference benchmarks. No hyperparameter adjustment can substitute for real ground-truth reference videos required to exit baseline mode.",
-      "recommended_human_action": "Add >=1 real .mp4 to assets/references/ or configure REF_DRIVE_FOLDER_URL.",
-      "applied": false,
-      "applied_diff": {},
-      "before_snapshot": {},
-      "validation_status": "skipped_no_edit",
-      "validation_note": "streak=4, no safe non-locked edit applicable",
-      "vision_score_at_decision": 9.2,
-      "hard_failures_at_decision": 1,
-      "evaluated": true,
-      "reverted": false,
-      "outcome": "observe",
-      "executive_summary_5lines": [
-        "Bottleneck Agent: reference_synthesizer (critical hard gate blocking all approvals).",
-        "Root Cause: Zero benchmark videos synthesized (reference_videos_synthesized=0), pausing bootcamp runs.",
-        "Pipeline Quality: Renderer and planner output remains high (9.2 vision score, 8.5 plan score).",
-        "Parameter Policy: No parameter tweaks proposed; render and critic settings are optimal and cannot solve missing external data.",
-        "Immediate Action: Upload >=1 reference MP4 to assets/references/ or configure REF_DRIVE_FOLDER_URL."
-      ]
-    },
     {
       "timestamp": "2026-12-28T16:13:42.213114+00:00",
       "run_mode": "manual",
@@ -11548,7 +11493,62 @@
         "Cooldown is active, preventing parameter tuning changes for this run.",
         "Action required to verify API tokens and watchlist queries for scouting."
       ]
+    },
+    {
+      "timestamp": "2027-01-02T14:36:11.129785+00:00",
+      "run_mode": "daily",
+      "model_used": "gemini_supervisor:gemini-3.8-flash",
+      "gate_status": "NEEDS_REVIEW — Upload Blocked",
+      "agent_health": {
+        "viral_scout": "dry (0 discovered)",
+        "reference_synthesizer": "ok (11 refs)",
+        "planner": "ok (8.7)",
+        "renderer": "ok (cloudflare_flux)",
+        "vision_critic": "below_gate (6.2, parity=false)"
+      },
+      "score_trends": {
+        "recent_count": 10,
+        "prev_vision_score": 6.2,
+        "curr_vision_score": 6.2,
+        "vision_delta": 0.0,
+        "avg_recent_vision_score": 6.04,
+        "avg_recent_plan_score": 8.71,
+        "curr_plan_score": 8.7,
+        "trend_direction": "flat",
+        "recent_gate_statuses": [
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked",
+          "NEEDS_REVIEW — Upload Blocked"
+        ]
+      },
+      "bottleneck_agent": "viral_scout",
+      "bottleneck_category": "scout_blocked",
+      "bottleneck_severity": "high",
+      "consecutive_bottleneck_count": 2,
+      "runs_since_last_edit": 2,
+      "cooldown_active": true,
+      "reasoning": "Viral scout has been dry for 4 consecutive runs using web search fallback, starving the trending reference cache and causing downstream vision critic parity hard-failures. Parameter tuning is inhibited this cycle because the multi-run edit cooldown remains active (2 of 3 runs completed).",
+      "recommended_human_action": "Check APIFY_TOKEN/SCRAPFLY_KEY credentials or refine niche_queries in data/watchlist.json.",
+      "applied": false,
+      "applied_diff": {},
+      "before_snapshot": {},
+      "validation_status": "skipped_cooldown",
+      "validation_note": "cooldown active (2/3 runs since last edit)",
+      "vision_score_at_decision": 6.2,
+      "hard_failures_at_decision": 4,
+      "evaluated": true,
+      "reverted": false,
+      "outcome": "observe",
+      "executive_summary_5lines": [
+        "GATE BLOCKED: Daily run score held at 6.2/10 against the 9.3 quality threshold, halting production uploads.",
+        "SCOUT STARVED: 0 reels discovered across 4 consecutive cycles, causing reference cache depletion in .cache/trending_ref.",
+        "CRITIC BOTTLENECK: Vision evaluation failed on blueprint cut frequency (1.3 vs 17.6 cuts/min) and unavailable viral reference parity.",
+        "COOLDOWN ACTIVE: Parameter adjustments locked out until run 3 (current runs_since_last_edit = 2).",
+        "ACTION NEEDED: Inspect Apify/Scrapfly token health and expand search terms in data/watchlist.json to unblock discovery."
+      ]
     }
   ],
-  "last_run_utc": "2027-01-01T14:46:08.216787+00:00"
+  "last_run_utc": "2027-01-02T14:36:11.129785+00:00"
 }

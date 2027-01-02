@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "synthesized_at_utc": "2027-01-01T13:53:11.421379+00:00",
+  "synthesized_at_utc": "2027-01-02T13:41:35.008883+00:00",
   "source_count": 11,
   "default_aspect_ratio_mode": "full_9_16",
   "target_score_threshold": 9.3,
   "synthesized_traits": {
-    "framing": "Full-bleed 9:16 vertical video with zero letterboxing, maintaining edge-to-edge immersive visual depth.",
+    "framing": "Full-bleed 9:16 vertical video with zero letterboxing or pillarboxing, ensuring edge-to-edge immersion.",
     "pacing": {
       "target_avg_cut_sec": 2.4,
       "cross_dissolve_sec": 0.6,
-      "energy": "Cinematic, rhythmic, and dynamic lyric integration matching atmospheric shifts.",
-      "rule": "Cut strictly on hard musical downbeats or lyrical transitions while maintaining smooth visual continuity."
+      "energy": "Cinematic, moody, and rhythmically synchronized with musical beats",
+      "rule": "Maintain dynamic cut pacing anchored to lyric progression, blending smooth cross-dissolves with sharp beat-synced transitions."
     },
     "typography_hierarchy": {
-      "display_style": "Elegant serif/script typography with soft outer glow and inner drop shadow for lyrical emphasis.",
-      "secondary_style": "Clean, understated minimal sans-serif for contextual subtitle lines.",
-      "placement": "Center-weighted lower third or vertically floating adjacent to focal character subjects.",
-      "rule": "Ensure high contrast legibility over complex backgrounds using multi-layered text strokes and subtle glow filters."
+      "display_style": "Elegant handwritten script or high-contrast gothic serif font for primary lyrics",
+      "secondary_style": "Clean, minimalist sans-serif for secondary captions and subtitles",
+      "placement": "Center-weighted or lower-third positioning, integrated naturally into the visual depth of the scene",
+      "rule": "Keep text legible against complex backgrounds by utilizing subtle drop shadows or soft ambient glows."
     },
     "active_word_highlight": {
-      "style": "Bright warm gold or pristine white luminescence scaling up by 15% on active vocal syllables with subtle bloom."
+      "style": "Bright warm glow or scale pulse on currently spoken/sung words for maximum lyrical engagement"
     },
     "color_grading": {
-      "contrast_target": "Deep moody shadows with controlled highlights, rich cinematic undertones.",
+      "contrast_target": "Medium-high cinematic contrast with deep shadow retention",
       "brightness_range": [
         0.22,
         0.56
       ],
-      "saturation_style": "Desaturated cinematic film palette with selective warm golden or deep crimson accents."
+      "saturation_style": "Desaturated, moody tones with selective warm gold or cool blue highlights"
     },
     "film_texture": {
       "grain_strength": 0.06,
@@ -36,11 +36,11 @@
     },
     "hook_treatment": {
       "window_sec": 1.8,
-      "rule": "Immediate bold kinetic title card fade-in synchronized with the opening vocal hook to maximize retention."
+      "rule": "Open with an arresting visual hook and bold centered typography to instantly capture viewer attention within the first two seconds."
     },
     "outro_polish": {
       "duration_sec": 1.4,
-      "style": "Smooth slow zoom-out with gradual luminance fade to deep atmospheric shadow."
+      "style": "Smooth fade to black with lingering typographic glow and gentle audio attenuation"
     }
   },
   "recommended_render_defaults": {
